@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   test:
-    strategy: {fail-fast: false, matrix: {os: [macos-14, ubuntu-24.04]}}
+    strategy: {fail-fast: false, matrix: {os: [macos-15, ubuntu-24.04]}}
     runs-on: '${{ matrix.os }}'
     timeout-minutes: 35
     steps:
