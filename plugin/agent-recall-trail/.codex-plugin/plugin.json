@@ -1,7 +1,7 @@
 {
   "name": "agent-recall-trail",
-  "version": "0.3.7",
-  "description": "Private Agent memory and governed shared knowledge for Codex",
+  "version": "0.4.0",
+  "description": "Private Agent memory and autonomous/governed shared knowledge for Codex",
   "author": {
     "name": "Agent Recall Trail contributors",
     "url": "https://github.com/fantasyce"

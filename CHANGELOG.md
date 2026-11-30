@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 - 2026-11-30
+
+- Added native Antigravity host support (`HostKind::Antigravity`) and one-command
+  `art integration antigravity --agent <id> --apply` setup merging `mcp_config.json`
+  and installing the bundled Antigravity skill.
+- Added opt-in `autonomous_local` local governance mode (`art knowledge governance
+  --agent <id> --mode autonomous-local --confirm`), atomic `art_knowledge_publish`
+  with automatic Edition supersession and `agent_autonomous` audit receipts, plus
+  direct autonomous private-memory activation, revisions, and same-title
+  auto-supersede while keeping hardened credential/token and transcript rejection.
+- Added adaptive `mode=auto` retrieval, bounded recency-decay scoring, and
+  closed-loop `art_feedback` signal weighting in retrieval ranking.
+- Added automatic entity extraction/normalization on `MemoryArtifact`, entity-match
+  ranking boosts, 1-hop `memory_relations` graph expansion during recall, and
+  autonomous deduplication/archival via `art_memory_consolidate` and
+  `art memory consolidate`.
+- Expanded the bounded MCP surface to eleven tools.
+
 ## 0.3.7 - 2026-10-02
 
 - Added an opt-in official DSH desktop integration export with literal MCP

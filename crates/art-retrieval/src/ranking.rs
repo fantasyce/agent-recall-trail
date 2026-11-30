@@ -90,4 +90,21 @@ pub(crate) fn rank_score(
         + bigram_coverage.clamp(0.0, 1.0) * 0.000_02;
     base + bounded_bonus
 }
+
+/// Bounded smooth recency multiplier (1.00 .. 1.06, 30-day half-life) so fresher
+/// memories and editions naturally win ties without overriding strong relevance matches.
+pub(crate) fn recency_multiplier(
+    updated_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> f64 {
+    let age_secs = u32::try_from((now - updated_at).num_seconds().max(0)).unwrap_or(u32::MAX);
+    let age_days = f64::from(age_secs) / 86_400.0;
+    1.0 + 0.06 * (-age_days / 30.0).exp()
+}
+
+/// Bounded feedback-signal multiplier (`relevant` boosts up to +15%, `stale`/`conflict` penalizes up to -24%).
+pub(crate) fn feedback_multiplier(delta: f64) -> f64 {
+    (1.0 + delta).clamp(0.75, 1.18)
+}
+
 use std::{fs, path::Path};

@@ -144,8 +144,9 @@ class PluginLaunchTests(unittest.TestCase):
             names = {tool["name"] for tool in tools}
             self.assertEqual(names, {
                 "art_feedback", "art_governance_ui_open", "art_health",
-                "art_knowledge_governance", "art_knowledge_propose",
-                "art_memory_candidate_submit", "art_memory_capture", "art_read", "art_recall",
+                "art_knowledge_governance", "art_knowledge_propose", "art_knowledge_publish",
+                "art_memory_candidate_submit", "art_memory_capture", "art_memory_consolidate",
+                "art_read", "art_recall",
             })
             # A skill naming an unavailable operation is a broken consumer contract.
             references = set(re.findall(r"`(art_[a-z_]+)`", (PLUGIN / "skills/agent-recall-trail/SKILL.md").read_text()))

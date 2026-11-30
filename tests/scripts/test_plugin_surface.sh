@@ -12,7 +12,7 @@ import sys
 root = pathlib.Path(sys.argv[1])
 manifest = json.loads((root / ".codex-plugin/plugin.json").read_text())
 assert manifest["name"] == "agent-recall-trail"
-assert manifest["version"] == "0.3.7"
+assert manifest["version"] == "0.4.0"
 assert manifest["skills"] == "./skills/"
 assert manifest["mcpServers"] == "./.mcp.json"
 assert manifest["interface"]["displayName"] == "Agent Recall Trail"
@@ -67,10 +67,13 @@ for integration in [
 policy = (root / "skills/agent-recall-trail/agents/openai.yaml").read_text()
 assert "allow_implicit_invocation: true" in policy
 bundle_manifest = json.loads((root.parents[1] / "packaging/mcpb/manifest.json.in").read_text())
-assert len(bundle_manifest["tools"]) == 9
-assert "art_memory_candidate_submit" in {tool["name"] for tool in bundle_manifest["tools"]}
-assert "art_knowledge_governance" in {tool["name"] for tool in bundle_manifest["tools"]}
-assert "art_governance_ui_open" in {tool["name"] for tool in bundle_manifest["tools"]}
+assert len(bundle_manifest["tools"]) == 11
+tool_names = {tool["name"] for tool in bundle_manifest["tools"]}
+assert "art_memory_candidate_submit" in tool_names
+assert "art_knowledge_governance" in tool_names
+assert "art_knowledge_publish" in tool_names
+assert "art_memory_consolidate" in tool_names
+assert "art_governance_ui_open" in tool_names
 PY
 
 python3 "$repo_root/tests/scripts/test_plugin_launch.py"

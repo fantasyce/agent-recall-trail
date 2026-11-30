@@ -192,6 +192,8 @@ pub struct MemoryArtifact {
     pub review_after: Option<DateTime<Utc>>,
     #[serde(default)]
     pub superseded_by: Option<String>,
+    #[serde(default)]
+    pub entities: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -226,6 +228,7 @@ impl MemoryArtifact {
             reason: "capture".into(),
             changed_at: now,
         };
+        let entities = extract_entities(&format!("{title} {summary}"));
         Ok(Self {
             id: format!("artm_{}", Ulid::new()),
             agent_id,
@@ -242,6 +245,7 @@ impl MemoryArtifact {
             valid_until: None,
             review_after: None,
             superseded_by: None,
+            entities,
             created_at: now,
             updated_at: now,
         })
@@ -308,4 +312,69 @@ pub fn canonical_json_hash(value: &Value) -> String {
     }
     let bytes = serde_json::to_vec(&canonical(value)).expect("JSON values always serialize");
     hex::encode(Sha256::digest(bytes))
+}
+
+/// Deterministically extract normalized entity tags (kebab-case project slugs,
+/// dotted identifiers, version strings, and key technical tokens) for lightweight
+/// entity-graph indexing and consolidation without requiring an external LLM.
+pub fn extract_entities(text: &str) -> Vec<String> {
+    use std::collections::BTreeSet;
+    let mut entities = BTreeSet::new();
+    let lower = text.to_lowercase();
+    for raw in
+        lower.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
+    {
+        let token = raw.trim_matches(|c: char| c == '.' || c == '-' || c == '_');
+        if token.len() < 3 || token.len() > 64 {
+            continue;
+        }
+        // Keep hyphenated slugs (e.g. agent-recall-trail, my-service),
+        // dotted keys/versions (e.g. project.app-sweep, v3.2.0), or snake_case symbols.
+        if token.contains('-')
+            || token.contains('_')
+            || (token.contains('.') && token.chars().any(|c| c.is_ascii_alphabetic()))
+        {
+            entities.insert(token.to_owned());
+        }
+    }
+    // Also recognize common known host/ecosystem tokens when standalone
+    for known in [
+        "antigravity",
+        "codex",
+        "dsh",
+        "macos",
+        "swift",
+        "rust",
+        "sqlite",
+        "docker",
+        "homebrew",
+        "playwright",
+        "mcp",
+        "apfs",
+        "tcc",
+    ] {
+        if lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == known)
+        {
+            entities.insert(known.to_owned());
+        }
+    }
+    entities.into_iter().take(24).collect()
+}
+
+pub fn normalize_entities(explicit: Vec<String>, fallback_text: &str) -> Vec<String> {
+    use std::collections::BTreeSet;
+    let mut set: BTreeSet<String> = extract_entities(fallback_text).into_iter().collect();
+    for item in explicit {
+        let cleaned = item.trim().to_lowercase();
+        if (2..=64).contains(&cleaned.len())
+            && cleaned
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+        {
+            set.insert(cleaned);
+        }
+    }
+    set.into_iter().take(32).collect()
 }

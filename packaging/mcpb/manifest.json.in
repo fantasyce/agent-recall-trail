@@ -17,11 +17,13 @@
     {"name":"art_memory_candidate_submit","description":"Submit at most one private-memory candidate from an exact ART Stop Hook trigger receipt. Shares the ordinary Agent value standard, switch and budget; never use without the genuine trigger receipt."},
     {"name":"art_knowledge_propose","description":"Draft a knowledge proposal for later human review."},
     {"name":"art_knowledge_governance","description":"Request human governance or an enabled atomic delegated approval and publication."},
+    {"name":"art_knowledge_publish","description":"Autonomously publish or update a shared Knowledge Edition in one atomic call when autonomous_local governance mode is enabled."},
+    {"name":"art_memory_consolidate","description":"Scan active private memories for overlapping duplicates or expired entries and optionally supersede/archive them."},
     {"name":"art_governance_ui_open","description":"Open the bound local governance page for settings, review, publication, and audit."},
     {"name":"art_feedback","description":"Record bounded feedback on recalled evidence."},
     {"name":"art_health","description":"Inspect the bound Agent runtime health."}
   ],
-  "keywords":["agent memory","knowledge base","mcp","codex","dsh"],
+  "keywords":["agent memory","knowledge base","mcp","codex","dsh","antigravity"],
   "license":"Apache-2.0",
   "compatibility":{"platforms":["darwin","linux"]},
   "_meta":{"io.github.fantasyce.agent-recall-trail":{"build":{"commit":"@COMMIT@"}}}

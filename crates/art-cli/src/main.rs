@@ -15,10 +15,10 @@ use art_domain::{
     agent::{AgentId, AgentProfile, ArtPaths, HostKind},
     anchor::AssuranceOutcome,
     knowledge::{KnowledgeDraft, ProposalSourceLock, ProposalSourceType, ReviewActor, RiskLevel},
-    memory::Sensitivity,
+    memory::{Sensitivity, canonical_json_hash},
 };
 use art_knowledge::{
-    KnowledgeVault,
+    DelegationMode, KnowledgeVault,
     backup::{create_backup, restore_backup, verify_backup},
 };
 use art_mcp::{ArtMcpServer, run_stdio_server};
@@ -207,6 +207,7 @@ enum AgentCommand {
 enum HostArg {
     Codex,
     Dsh,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -215,6 +216,7 @@ enum RetrievalModeArg {
     FullScan,
     Semantic,
     Hybrid,
+    Auto,
 }
 
 impl From<RetrievalModeArg> for RetrievalMode {
@@ -224,6 +226,24 @@ impl From<RetrievalModeArg> for RetrievalMode {
             RetrievalModeArg::FullScan => Self::FullScan,
             RetrievalModeArg::Semantic => Self::Semantic,
             RetrievalModeArg::Hybrid => Self::Hybrid,
+            RetrievalModeArg::Auto => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum GovernanceModeArg {
+    HumanReview,
+    DelegatedLocal,
+    AutonomousLocal,
+}
+
+impl From<GovernanceModeArg> for DelegationMode {
+    fn from(value: GovernanceModeArg) -> Self {
+        match value {
+            GovernanceModeArg::HumanReview => Self::HumanReview,
+            GovernanceModeArg::DelegatedLocal => Self::DelegatedLocal,
+            GovernanceModeArg::AutonomousLocal => Self::AutonomousLocal,
         }
     }
 }
@@ -247,6 +267,7 @@ impl From<HostArg> for HostKind {
         match value {
             HostArg::Codex => Self::Codex,
             HostArg::Dsh => Self::Dsh,
+            HostArg::Antigravity => Self::Antigravity,
         }
     }
 }
@@ -300,6 +321,16 @@ enum MemoryCommand {
         #[arg(long)]
         reason: String,
     },
+    Consolidate {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        scope_key: Option<String>,
+        #[arg(long)]
+        entity: Option<String>,
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -338,6 +369,14 @@ enum KnowledgeCommand {
     Verify {
         #[arg(long)]
         edition: Option<String>,
+    },
+    Governance {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        mode: Option<GovernanceModeArg>,
+        #[arg(long)]
+        confirm: bool,
     },
 }
 #[derive(Debug, Subcommand)]
@@ -419,6 +458,20 @@ enum ReviewCommand {
 enum IntegrationCommand {
     Codex(IntegrationArgs),
     Dsh(DshIntegrationArgs),
+    Antigravity(AntigravityIntegrationArgs),
+}
+#[derive(Debug, Args)]
+struct AntigravityIntegrationArgs {
+    #[arg(long)]
+    agent: String,
+    #[arg(long)]
+    apply: bool,
+    /// Optional path to Antigravity `mcp_config.json` (defaults to `~/.gemini/config/mcp_config.json`)
+    #[arg(long)]
+    mcp_config: Option<PathBuf>,
+    /// Optional path to Antigravity skills dir (defaults to ~/.gemini/config/skills/agent-recall-trail)
+    #[arg(long)]
+    skills_dir: Option<PathBuf>,
 }
 #[derive(Debug, Args)]
 struct DshIntegrationArgs {
@@ -1033,6 +1086,16 @@ fn memory_command(paths: &ArtPaths, command: MemoryCommand) -> ArtResult<()> {
             vault.archive(&memory_id, &reason)?;
             print_json(&json!({"schema":"art.cli.v1","archived":memory_id}))
         }
+        MemoryCommand::Consolidate {
+            agent,
+            scope_key,
+            entity,
+            apply,
+        } => {
+            let (vault, _) = runtime(paths, &agent)?;
+            let report = vault.consolidate(scope_key.as_deref(), entity.as_deref(), !apply)?;
+            print_json(&report)
+        }
     }
 }
 
@@ -1254,6 +1317,41 @@ fn knowledge_command(paths: &ArtPaths, command: KnowledgeCommand) -> ArtResult<(
             }
             print_json(&json!({"schema":"art.cli.v1","verified":true}))
         }
+        KnowledgeCommand::Governance {
+            agent,
+            mode,
+            confirm,
+        } => {
+            let agent_id = AgentId::from_str(&agent)?;
+            load_profile(paths, &agent_id)?;
+            let profile_bytes = fs::read(paths.agent_profile(&agent_id)).map_err(io_error)?;
+            let profile_digest = canonical_json_hash(&json!({"profile_bytes": profile_bytes}));
+            let host_binding = canonical_json_hash(&json!({
+                "art_root": paths.root().to_string_lossy(),
+                "agent_profile": profile_digest,
+            }));
+            if let Some(new_mode_arg) = mode {
+                if !confirm {
+                    return Err(ArtError::PermissionDenied(
+                        "changing governance mode via CLI requires --confirm".into(),
+                    ));
+                }
+                let new_mode: DelegationMode = new_mode_arg.into();
+                vault.set_delegation_mode(
+                    &agent_id,
+                    &host_binding,
+                    new_mode,
+                    "local_cli_operator",
+                )?;
+            }
+            let current = vault.delegation_mode(&agent_id, &host_binding)?;
+            print_json(&json!({
+                "schema": "art.cli.v1",
+                "agent_id": agent_id.as_str(),
+                "host_binding_hash": host_binding,
+                "governance_mode": current,
+            }))
+        }
     }
 }
 
@@ -1292,6 +1390,83 @@ fn integration_command(paths: &ArtPaths, command: IntegrationCommand) -> ArtResu
                 ),
                 args,
             )
+        }
+        IntegrationCommand::Antigravity(ag_args) => {
+            let agent_id = AgentId::from_str(&ag_args.agent)?;
+            load_profile(paths, &agent_id)?;
+            let home_dir = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| {
+                ArtError::InvalidInput("HOME environment variable is unavailable".into())
+            })?;
+            let mcp_config_path = ag_args
+                .mcp_config
+                .unwrap_or_else(|| home_dir.join(".gemini/config/mcp_config.json"));
+            let skills_dir = ag_args
+                .skills_dir
+                .unwrap_or_else(|| home_dir.join(".gemini/config/skills/agent-recall-trail"));
+            let server_entry = json!({
+                "command": binary.to_string_lossy(),
+                "args": [
+                    "--home",
+                    paths.root().to_string_lossy(),
+                    "mcp",
+                    "serve",
+                    "--agent",
+                    ag_args.agent,
+                ]
+            });
+            if !ag_args.apply {
+                return print_json(&json!({
+                    "schema": "art.cli.v1",
+                    "host": "antigravity",
+                    "agent": ag_args.agent,
+                    "mcp_config": mcp_config_path,
+                    "skills_dir": skills_dir,
+                    "mcp_server_entry": { "art": server_entry },
+                }));
+            }
+            // Safely merge into existing mcp_config.json preserving all other servers (e.g. rea)
+            let mut root_obj: serde_json::Value = if mcp_config_path.exists() {
+                let raw = fs::read_to_string(&mcp_config_path).map_err(io_error)?;
+                if raw.trim().is_empty() {
+                    json!({"mcpServers": {}})
+                } else {
+                    serde_json::from_str(&raw).map_err(|e| {
+                        ArtError::InvalidInput(format!("invalid Antigravity mcp_config.json: {e}"))
+                    })?
+                }
+            } else {
+                json!({"mcpServers": {}})
+            };
+            let servers = root_obj
+                .as_object_mut()
+                .ok_or_else(|| {
+                    ArtError::InvalidInput("mcp_config.json root must be an object".into())
+                })?
+                .entry("mcpServers")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .ok_or_else(|| ArtError::InvalidInput("mcpServers must be an object".into()))?;
+            servers.insert("art".into(), server_entry);
+            if let Some(parent) = mcp_config_path.parent() {
+                fs::create_dir_all(parent).map_err(io_error)?;
+            }
+            let rendered_cfg =
+                serde_json::to_string_pretty(&root_obj).map_err(internal_error)? + "\n";
+            fs::write(&mcp_config_path, rendered_cfg.as_bytes()).map_err(io_error)?;
+            // Install self-contained ART skill for Antigravity
+            fs::create_dir_all(&skills_dir).map_err(io_error)?;
+            let skill_body = include_str!(
+                "../../../plugin/agent-recall-trail/skills/agent-recall-trail/SKILL.md"
+            );
+            fs::write(skills_dir.join("SKILL.md"), skill_body.as_bytes()).map_err(io_error)?;
+            return print_json(&json!({
+                "schema": "art.cli.v1",
+                "applied": true,
+                "host": "antigravity",
+                "agent": ag_args.agent,
+                "mcp_config": mcp_config_path,
+                "skill_path": skills_dir.join("SKILL.md"),
+            }));
         }
     };
     if args.apply {

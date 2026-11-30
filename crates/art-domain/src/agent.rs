@@ -56,6 +56,7 @@ impl FromStr for AgentId {
 pub enum HostKind {
     Codex,
     Dsh,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

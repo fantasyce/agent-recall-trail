@@ -93,16 +93,18 @@ knowledge proposal only from exact, authorized source revisions.
 
 Before governing a proposal, read `art_health.governance_mode`:
 
-- `human_review` is the missing-policy, default-off mode. Call
-  `art_governance_ui_open` for the pending proposal and direct the host to open
-  that local page. Human settings, review, publication, status, and audit stay
-  in the page; never route the person to a shell command.
+- `autonomous_local` enables full local Agent autonomy:
+  - Private memories captured via `art_memory_capture` activate directly when secret-free and anchored, automatically superseding same-title older memories in the same scope; pass `entities` for entity-graph indexing.
+  - Shared knowledge can be published or updated in one atomic call via `art_knowledge_publish` (accepting `memory:<id>@<rev>` or verified `file:<abs-path>` sources), automatically updating the current Edition for `knowledge_key` with an `agent_autonomous` audit receipt and immutable rollback history.
+  - Use `art_memory_consolidate` (`dry_run=false`) to deduplicate overlapping memories, link relations (`depends_on`, `supersedes`, `applies_to`, `related_to`, `derived_from`), and archive expired records.
 - `delegated_local` allows one unambiguous current user instruction to create
   the proposal and call `art_knowledge_governance` once with
   `operation=approve_and_publish`. Supply only the exact Proposal ID and
-  revision. ART derives actor, authorization basis, hashes, risk handling, and
-  confirmation. Report the resulting Edition and its `AgentDelegated` audit
-  label.
+  revision. Report the resulting Edition and its `AgentDelegated` audit label.
+- `human_review` is the default-off mode. Call `art_governance_ui_open` for the
+  pending proposal and direct the host to open that local page.
+
+Prefer `mode=auto` (or default `lexical`) in `art_recall`: `auto` transparently upgrades to `hybrid` when a fresh semantic projection is ready and includes recency, feedback, entity-match, and 1-hop relation-graph signals.
 
 If the instruction is ambiguous about turning the cited memory into shared
 knowledge, stop and ask the user. Never infer delegation from Full Access or

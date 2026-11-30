@@ -1730,12 +1730,273 @@ impl AgentVault {
         self.transition(memory_id, MemoryStatus::Archived, reason, None)
     }
 
+    pub fn supersede_as_agent(&self, memory_id: &str, by: &str, reason: &str) -> ArtResult<()> {
+        if memory_id == by {
+            return Err(ArtError::InvalidInput(
+                "a memory cannot supersede itself".into(),
+            ));
+        }
+        self.read(by)?;
+        let actor = format!("agent:{}", self.agent_id.as_str());
+        self.transition_as_actor(
+            memory_id,
+            MemoryStatus::Superseded,
+            reason,
+            Some(by),
+            &actor,
+        )?;
+        self.add_relation(by, "supersedes", memory_id)
+    }
+
+    pub fn archive_as_agent(&self, memory_id: &str, reason: &str) -> ArtResult<()> {
+        let actor = format!("agent:{}", self.agent_id.as_str());
+        self.transition_as_actor(memory_id, MemoryStatus::Archived, reason, None, &actor)
+    }
+
+    pub fn add_relation(
+        &self,
+        from_memory_id: &str,
+        relation_type: &str,
+        to_memory_id: &str,
+    ) -> ArtResult<()> {
+        const ALLOWED: &[&str] = &[
+            "depends_on",
+            "supersedes",
+            "applies_to",
+            "related_to",
+            "derived_from",
+        ];
+        if !ALLOWED.contains(&relation_type) {
+            return Err(ArtError::InvalidInput(format!(
+                "unsupported relation_type `{relation_type}`; expected one of: {}",
+                ALLOWED.join(", ")
+            )));
+        }
+        if from_memory_id == to_memory_id {
+            return Err(ArtError::InvalidInput(
+                "cannot relate a memory to itself".into(),
+            ));
+        }
+        self.read(from_memory_id)?;
+        self.read(to_memory_id)?;
+        let connection = open_connection(&self.path)?;
+        connection
+            .execute(
+                "INSERT OR IGNORE INTO memory_relations(from_memory_id,relation_type,to_memory_id,created_at) VALUES (?1,?2,?3,?4)",
+                params![from_memory_id, relation_type, to_memory_id, Utc::now().to_rfc3339()],
+            )
+            .map_err(map_db)?;
+        Ok(())
+    }
+
+    /// 1-hop relation graph expansion for seed memory IDs.
+    /// Returns `(related_memory_id, relation_type, seed_memory_id)`.
+    pub fn related_memory_ids(
+        &self,
+        seed_ids: &[String],
+        limit: usize,
+    ) -> ArtResult<Vec<(String, String, String)>> {
+        if seed_ids.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let connection = open_connection(&self.path)?;
+        let mut results = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in seed_ids {
+            seen.insert(seed.clone());
+        }
+        for seed in seed_ids {
+            if results.len() >= limit {
+                break;
+            }
+            let mut stmt = connection
+                .prepare(
+                    "SELECT to_memory_id, relation_type FROM memory_relations WHERE from_memory_id=?1 \
+                     UNION ALL \
+                     SELECT from_memory_id, relation_type FROM memory_relations WHERE to_memory_id=?1 \
+                     LIMIT ?2",
+                )
+                .map_err(map_db)?;
+            let sql_limit = i64::try_from(limit).unwrap_or(i64::MAX);
+            let rows = stmt
+                .query_map(params![seed, sql_limit], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(map_db)?;
+            for row in rows {
+                let (neighbor, rel) = row.map_err(map_db)?;
+                if seen.insert(neighbor.clone()) {
+                    results.push((neighbor, rel, seed.clone()));
+                    if results.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(results)
+    }
+
+    /// Computes bounded feedback-signal adjustments for retrieval ranking:
+    /// `relevant` boosts (+0.05 each, capped +0.15); `stale`/`conflict`/`unsafe` penalizes (-0.08 each, capped -0.24).
+    pub fn feedback_signal_scores(
+        &self,
+    ) -> ArtResult<std::collections::BTreeMap<(String, String), f64>> {
+        let connection = open_connection(&self.path)?;
+        let mut stmt = connection
+            .prepare(
+                "SELECT subject_type, subject_id, signal FROM feedback_events WHERE agent_id=?1",
+            )
+            .map_err(map_db)?;
+        let rows = stmt
+            .query_map([self.agent_id.as_str()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(map_db)?;
+        let mut scores = std::collections::BTreeMap::<(String, String), f64>::new();
+        for row in rows {
+            let (subject_type, subject_id, signal) = row.map_err(map_db)?;
+            let delta = match signal.as_str() {
+                "relevant" => 0.05,
+                "stale" | "conflict" => -0.08,
+                "unsafe" => -0.15,
+                _ => 0.0,
+            };
+            let entry = scores.entry((subject_type, subject_id)).or_insert(0.0);
+            *entry = (*entry + delta).clamp(-0.24, 0.15);
+        }
+        Ok(scores)
+    }
+
+    /// Autonomous memory consolidation: clusters near-duplicate active memories in the same scope,
+    /// links `supersedes` relations, marks older redundant duplicates `Superseded`, and archives expired memories.
+    pub fn consolidate(
+        &self,
+        scope_key_filter: Option<&str>,
+        entity_filter: Option<&str>,
+        dry_run: bool,
+    ) -> ArtResult<ConsolidationReport> {
+        let now = Utc::now();
+        let all = self.list()?;
+        let mut active: Vec<MemoryArtifact> = all
+            .into_iter()
+            .filter(|m| m.status == MemoryStatus::Active)
+            .filter(|m| {
+                scope_key_filter.is_none_or(|f| scope_key(&m.scope).eq_ignore_ascii_case(f))
+            })
+            .filter(|m| {
+                entity_filter.is_none_or(|ent| {
+                    let needle = ent.to_lowercase();
+                    m.entities.iter().any(|e| e == &needle)
+                        || art_domain::memory::extract_entities(&format!(
+                            "{} {}",
+                            m.title, m.summary
+                        ))
+                        .iter()
+                        .any(|e| e == &needle)
+                })
+            })
+            .collect();
+        let scanned = active.len();
+        let mut archived_expired_ids = Vec::new();
+        let mut retained = Vec::new();
+        for memory in active.drain(..) {
+            if memory.valid_until.is_some_and(|until| until <= now) {
+                archived_expired_ids.push(memory.id.clone());
+                if !dry_run {
+                    let _ = self.archive_as_agent(&memory.id, "consolidation_expired_memory");
+                }
+            } else {
+                retained.push(memory);
+            }
+        }
+        // Sort newest & richest first so the freshest memory becomes the canonical keeper
+        retained.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| b.summary.len().cmp(&a.summary.len()))
+        });
+        let mut consumed = std::collections::BTreeSet::new();
+        let mut clusters = Vec::new();
+        let mut superseded_ids = Vec::new();
+        let mut relations_added = 0usize;
+
+        for i in 0..retained.len() {
+            let keeper = &retained[i];
+            if consumed.contains(&keeper.id) {
+                continue;
+            }
+            let keeper_tokens =
+                consolidation_tokens(&format!("{} {}", keeper.title, keeper.summary));
+            let mut dups = Vec::new();
+            for candidate in retained.iter().skip(i + 1) {
+                if consumed.contains(&candidate.id) || candidate.scope != keeper.scope {
+                    continue;
+                }
+                let same_title = candidate
+                    .title
+                    .trim()
+                    .eq_ignore_ascii_case(keeper.title.trim());
+                let cand_tokens =
+                    consolidation_tokens(&format!("{} {}", candidate.title, candidate.summary));
+                let sim = jaccard_similarity(&keeper_tokens, &cand_tokens);
+                if same_title || sim >= 0.55 {
+                    consumed.insert(candidate.id.clone());
+                    dups.push(candidate.id.clone());
+                }
+            }
+            if !dups.is_empty() {
+                for dup_id in &dups {
+                    superseded_ids.push(dup_id.clone());
+                    if !dry_run {
+                        self.supersede_as_agent(
+                            dup_id,
+                            &keeper.id,
+                            "autonomous_consolidation_dedup",
+                        )?;
+                        relations_added += 1;
+                    }
+                }
+                clusters.push(ConsolidationCluster {
+                    canonical_memory_id: keeper.id.clone(),
+                    canonical_title: keeper.title.clone(),
+                    superseded_memory_ids: dups,
+                });
+            }
+        }
+
+        Ok(ConsolidationReport {
+            schema: "art.consolidation.v1".into(),
+            agent_id: self.agent_id.to_string(),
+            dry_run,
+            scanned_active: scanned,
+            clusters,
+            superseded_ids,
+            archived_expired_ids,
+            relations_added,
+        })
+    }
+
     fn transition(
         &self,
         memory_id: &str,
         target: MemoryStatus,
         reason: &str,
         superseded_by: Option<&str>,
+    ) -> ArtResult<()> {
+        self.transition_as_actor(memory_id, target, reason, superseded_by, "human:local-user")
+    }
+
+    fn transition_as_actor(
+        &self,
+        memory_id: &str,
+        target: MemoryStatus,
+        reason: &str,
+        superseded_by: Option<&str>,
+        actor: &str,
     ) -> ArtResult<()> {
         if reason.trim().is_empty() {
             return Err(ArtError::InvalidInput(
@@ -1754,8 +2015,8 @@ impl AgentVault {
         update_artifact(&transaction, &memory, superseded_by)?;
         transaction
             .execute(
-                "INSERT INTO lifecycle_events(id,memory_id,event_type,reason,actor,created_at) VALUES (?1,?2,?3,?4,'human:local-user',?5)",
-                params![format!("arte_{}", ulid::Ulid::new()), memory_id, format!("{target:?}").to_lowercase(), reason, Utc::now().to_rfc3339()],
+                "INSERT INTO lifecycle_events(id,memory_id,event_type,reason,actor,created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![format!("arte_{}", ulid::Ulid::new()), memory_id, format!("{target:?}").to_lowercase(), reason, actor, Utc::now().to_rfc3339()],
             )
             .map_err(map_db)?;
         transaction.commit().map_err(map_db)
@@ -2131,7 +2392,7 @@ fn auto_memory_contains_sensitive(
     anchors: &[SourceAnchor],
 ) -> ArtResult<bool> {
     let pattern = Regex::new(
-        r"(?i)(authorization\s*:\s*bearer|begin\s+(rsa|openssh|ec)\s+private\s+key|api[_-]?key\s*[:=]|password\s*[:=]|cookie\s*[:=]|recovery\s+code|full[_ -]?transcript)",
+        r"(?i)(authorization\s*:\s*bearer|begin\s+(rsa|openssh|ec)\s+private\s+key|api[_-]?key\s*[:=]|password\s*[:=]|cookie\s*[:=]|recovery\s+code|full[_ -]?transcript|\bghp_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b)",
     )
     .map_err(|error| ArtError::Internal(error.to_string()))?;
     let memory_json = serde_json::to_string(&serde_json::json!({
@@ -2593,4 +2854,57 @@ fn file_mode(path: &Path) -> ArtResult<Option<u32>> {
 #[cfg(not(unix))]
 fn file_mode(_path: &Path) -> ArtResult<Option<u32>> {
     Ok(None)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConsolidationCluster {
+    pub canonical_memory_id: String,
+    pub canonical_title: String,
+    pub superseded_memory_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConsolidationReport {
+    pub schema: String,
+    pub agent_id: String,
+    pub dry_run: bool,
+    pub scanned_active: usize,
+    pub clusters: Vec<ConsolidationCluster>,
+    pub superseded_ids: Vec<String>,
+    pub archived_expired_ids: Vec<String>,
+    pub relations_added: usize,
+}
+
+fn consolidation_tokens(text: &str) -> std::collections::BTreeSet<String> {
+    let normalized: String = text.nfkc().collect::<String>().to_lowercase();
+    let mut tokens = std::collections::BTreeSet::new();
+    for word in normalized.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_')) {
+        if word.chars().count() >= 2 {
+            tokens.insert(word.to_owned());
+        }
+    }
+    let cjk: Vec<char> = normalized
+        .chars()
+        .filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c))
+        .collect();
+    for pair in cjk.windows(2) {
+        tokens.insert(pair.iter().collect());
+    }
+    tokens
+}
+
+fn jaccard_similarity(
+    a: &std::collections::BTreeSet<String>,
+    b: &std::collections::BTreeSet<String>,
+) -> f64 {
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let intersection = f64::from(u32::try_from(a.intersection(b).count()).unwrap_or(u32::MAX));
+    let union = f64::from(u32::try_from(a.union(b).count()).unwrap_or(u32::MAX));
+    if union == 0.0 {
+        0.0
+    } else {
+        intersection / union
+    }
 }

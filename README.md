@@ -2,14 +2,14 @@
 
 ART is a local-first memory and governed-knowledge product for coding agents. Every Agent gets a physically separate private Recall Trail. Stable conclusions become immutable Knowledge Editions that other Agents can retrieve without seeing private source identities or source bodies.
 
-ART `0.3.7` supports Codex and DeepSeek Harness (DSH) over stdio MCP. It is standalone: no AAA adapter, cloud sync, bundled model, or autonomous publication is required.
+ART `0.4.0` supports Codex, DeepSeek Harness (DSH), and Antigravity over stdio MCP. It is standalone: no cloud sync, bundled model, or external service is required.
 
 ## Product boundary
 
 - Private memory belongs to one process-bound Agent identity.
-- Shared knowledge contains only committed, reviewed Editions.
-- Agents may capture, recall, read, provide feedback, create proposals, and request governance.
-- Human governance runs in ART's local page. An explicitly enabled, default-off local delegation policy also permits one unambiguous instruction to approve and publish atomically; these actions are labeled `AgentDelegated`, never Human.
+- Shared knowledge contains immutable, source-locked Editions audited with true actor provenance (`Human`, `AgentDelegated`, or opt-in `AgentAutonomous`).
+- Agents may capture, consolidate, recall, read, provide feedback, create proposals, request governance, and (when `autonomous_local` is enabled for that bound Agent) autonomously activate/supersede private memories and publish shared Editions.
+- Human governance runs in ART's local page (`art_governance_ui_open`). An explicitly enabled, default-off local delegation policy permits one unambiguous instruction to approve and publish atomically (`AgentDelegated`, never Human). An opt-in `autonomous_local` mode additionally lets an Agent manage its own private memory lifecycle and publish shared Editions atomically while preserving secret/transcript rejection and immutable version history.
 - Selective Codex automatic memory is controlled by a separate machine-wide,
   default-off switch in that page. It creates at most one bounded private
   Candidate for an admitted turn; it never publishes shared knowledge.
@@ -18,9 +18,9 @@ ART `0.3.7` supports Codex and DeepSeek Harness (DSH) over stdio MCP. It is stan
 
 ## Progressive recall
 
-ART exposes one recall API with four explicit retrieval modes: `lexical`, `full_scan`, `semantic`, and `hybrid`. The default is always `lexical`. A compact `route` request can identify relevant private and shared topics before a bounded `recall`; exact bodies are returned only by `read`.
+ART exposes one recall API with four explicit retrieval modes (`lexical`, `full_scan`, `semantic`, and `hybrid`) plus an adaptive `auto` mode that uses `hybrid` when optional local semantic vectors are ready and falls back cleanly to enhanced `lexical` otherwise. The default is always `lexical`. A compact `route` request can identify relevant private and shared topics before a bounded `recall`; exact bodies are returned only by `read`.
 
-- `lexical` uses local BM25 plus exact, token, Jieba, and CJK-bigram signals.
+- `lexical` uses local BM25 plus exact, token, Jieba, CJK-bigram, entity-match, bounded recency decay, feedback-signal weighting, and 1-hop relation-graph expansion.
 - `full_scan` ranks every governance-eligible canonical record. It needs no embedding service and is intended for completeness-sensitive, smaller stores.
 - `semantic` uses only an explicitly configured embedding endpoint and disposable local vector projections.
 - `hybrid` combines lexical and semantic ranks through an owner-configurable, versioned fusion policy. If the optional provider or projection is unavailable, ART returns the unchanged lexical result and reports the fallback.
@@ -57,10 +57,11 @@ does not edit Codex or DSH configuration. The thin Codex plugin lives under
 `codex-primary`. See [operations](docs/operations.md) before migrating or
 publishing knowledge.
 
-ART 0.3.7 adds opt-in selective automatic memory with a neutral Hook prompt,
+ART 0.4.0 adds native Antigravity host integration (`art integration antigravity --apply`), opt-in `autonomous_local` governance (`art_knowledge_publish`, direct autonomous private-memory activation and same-title auto-supersede with hardened secret/token rejection), adaptive `auto` hybrid recall with bounded recency decay and feedback-signal ranking, automatic entity extraction with 1-hop relation-graph recall expansion, and autonomous memory consolidation (`art_memory_consolidate` / `art memory consolidate`). It
+retains opt-in selective automatic memory with a neutral Hook prompt,
 shared Agent/Hook value guidance, bounded budgets, independently verified
-evidence, semantic-similarity review routing, and visible diagnostics. It
-retains the exact accessible proposal-review workspace, eight canonical source-anchor kinds, persistent delegated governance,
+evidence, semantic-similarity review routing, and visible diagnostics,
+the exact accessible proposal-review workspace, eight canonical source-anchor kinds, persistent delegated governance,
 separate Elicitations for compatible clients, restricted-host plugin discovery,
 progressive routing, governed full scan, optional semantic and hybrid adapters,
 deterministic Knowledge Vault backup, encrypted recovery of local review

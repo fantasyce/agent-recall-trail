@@ -98,6 +98,7 @@ pub struct KnowledgeProposal {
 #[serde(rename_all = "snake_case")]
 pub enum DelegatedAuthorizationBasis {
     CurrentUserInstruction,
+    AutonomousLocalPolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -113,6 +114,7 @@ pub enum ReviewActor {
     Human(String),
     Agent(AgentId),
     AgentDelegated(DelegatedReviewIdentity),
+    AgentAutonomous(DelegatedReviewIdentity),
     Policy(String),
 }
 
@@ -122,21 +124,35 @@ impl ReviewActor {
         host_binding_hash: String,
         authorization_basis: DelegatedAuthorizationBasis,
     ) -> ArtResult<Self> {
-        let valid_hash = host_binding_hash.len() == 64
-            && host_binding_hash
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        if !valid_hash {
-            return Err(ArtError::InvalidInput(
-                "delegated host binding hash must be 64 lowercase hexadecimal characters".into(),
-            ));
-        }
+        validate_binding_hex(&host_binding_hash)?;
         Ok(Self::AgentDelegated(DelegatedReviewIdentity {
             agent_id,
             host_binding_hash,
             authorization_basis,
         }))
     }
+
+    pub fn agent_autonomous(agent_id: AgentId, host_binding_hash: String) -> ArtResult<Self> {
+        validate_binding_hex(&host_binding_hash)?;
+        Ok(Self::AgentAutonomous(DelegatedReviewIdentity {
+            agent_id,
+            host_binding_hash,
+            authorization_basis: DelegatedAuthorizationBasis::AutonomousLocalPolicy,
+        }))
+    }
+}
+
+fn validate_binding_hex(host_binding_hash: &str) -> ArtResult<()> {
+    let valid_hash = host_binding_hash.len() == 64
+        && host_binding_hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if !valid_hash {
+        return Err(ArtError::InvalidInput(
+            "delegated host binding hash must be 64 lowercase hexadecimal characters".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub fn proposal_source_set_hash(sources: &[ProposalSourceLock]) -> String {

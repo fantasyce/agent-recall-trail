@@ -73,7 +73,7 @@ async fn mcp_discovers_optional_embedding_without_changing_the_nine_tool_surface
         [46; 32],
     )
     .unwrap();
-    assert_eq!(server.tool_names().len(), 9);
+    assert_eq!(server.tool_names().len(), 11);
     let health = server.art_health(Parameters(HealthInput {})).await.unwrap();
     assert_eq!(health.0.fields["vector_status"], "stale");
 }
@@ -90,20 +90,15 @@ fn tool_surface_is_exactly_nine_agent_safe_tools() {
             "art_health",
             "art_knowledge_governance",
             "art_knowledge_propose",
+            "art_knowledge_publish",
             "art_memory_candidate_submit",
             "art_memory_capture",
+            "art_memory_consolidate",
             "art_read",
             "art_recall",
         ]
     );
-    for forbidden in [
-        "approve",
-        "publish",
-        "delete",
-        "grant",
-        "other_agent",
-        "sql",
-    ] {
+    for forbidden in ["approve", "delete", "grant", "other_agent", "sql"] {
         assert!(names.iter().all(|name| !name.contains(forbidden)));
     }
     let schemas = server.tool_schema_json();
@@ -390,7 +385,7 @@ fn recall_result_depth_is_optional_and_bounded_in_the_tool_schema() {
     };
     assert_eq!(
         enum_values(&properties["mode"]),
-        json!(["lexical", "full_scan", "semantic", "hybrid"])
+        json!(["lexical", "full_scan", "semantic", "hybrid", "auto"])
     );
     assert_eq!(
         enum_values(&properties["detail"]),
@@ -444,6 +439,7 @@ async fn capture_then_recall_stays_bound_to_process_identity() {
         sensitivity: Sensitivity::Private,
         idempotency_key: "mcp-capture-1".into(),
         anchors: vec![verified_anchor(root.path())],
+        entities: vec![],
         unanchored_candidate: false,
         no_persist_provenance: false,
     };
@@ -505,6 +501,7 @@ async fn exact_expected_revision_updates_atomically_and_replays_idempotently() {
             sensitivity: Sensitivity::Private,
             idempotency_key: "revision-original".into(),
             anchors: vec![verified_anchor(root.path())],
+            entities: vec![],
             unanchored_candidate: false,
             no_persist_provenance: false,
         }))
@@ -531,6 +528,7 @@ async fn exact_expected_revision_updates_atomically_and_replays_idempotently() {
         sensitivity: Sensitivity::Private,
         idempotency_key: "revision-update".into(),
         anchors: vec![verified_anchor(root.path())],
+        entities: vec![],
         unanchored_candidate: false,
         no_persist_provenance: false,
     };
@@ -565,6 +563,7 @@ async fn exact_expected_revision_updates_atomically_and_replays_idempotently() {
             sensitivity: Sensitivity::Private,
             idempotency_key: "revision-stale".into(),
             anchors: vec![verified_anchor(root.path())],
+            entities: vec![],
             unanchored_candidate: false,
             no_persist_provenance: false,
         }))
@@ -601,6 +600,7 @@ async fn no_persist_provenance_is_rejected_with_stable_code() {
             sensitivity: Sensitivity::Private,
             idempotency_key: "blocked".into(),
             anchors: vec![],
+            entities: vec![],
             unanchored_candidate: true,
             no_persist_provenance: true,
         }))
@@ -669,6 +669,7 @@ async fn original_six_agent_safe_tools_keep_success_paths_and_stale_reads_fail_c
             sensitivity: Sensitivity::Internal,
             idempotency_key: "all-tools-capture".into(),
             anchors: vec![verified_anchor(root.path())],
+            entities: vec![],
             unanchored_candidate: false,
             no_persist_provenance: false,
         }))

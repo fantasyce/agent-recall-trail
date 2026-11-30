@@ -44,7 +44,7 @@ use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::navigation::{NavigationCandidate, build_topics};
-use crate::ranking::rank_score;
+use crate::ranking::{feedback_multiplier, rank_score, recency_multiplier};
 
 static JIEBA: OnceLock<Jieba> = OnceLock::new();
 
@@ -224,6 +224,17 @@ impl RecallEngine {
         }
         let requested_mode = request.mode;
         let (mut effective_mode, mut vector_status, mut fallback_reason) = match request.mode {
+            RetrievalMode::Auto => match self.semantic.as_ref() {
+                Some(runtime) if matches!(self.semantic_epochs_match(runtime), Ok(true)) => {
+                    (RetrievalMode::Hybrid, "ready", None)
+                }
+                Some(_) => (RetrievalMode::Lexical, "stale", None),
+                None => (
+                    RetrievalMode::Lexical,
+                    self.semantic_unavailable_status.as_str(),
+                    None,
+                ),
+            },
             RetrievalMode::Semantic | RetrievalMode::Hybrid => match self.semantic.as_ref() {
                 None => (
                     RetrievalMode::Lexical,
@@ -247,6 +258,13 @@ impl RecallEngine {
             _ => (request.mode, "unavailable", None),
         };
         let terms = query.search_terms();
+        let query_entities: BTreeSet<String> = art_domain::memory::extract_entities(&request.query)
+            .into_iter()
+            .collect();
+        let feedback_scores = self
+            .private_vault
+            .feedback_signal_scores()
+            .unwrap_or_default();
         let private_requested = request.max_private_results.unwrap_or(3);
         let knowledge_requested = request.max_knowledge_results.unwrap_or(3);
         let private_candidate_limit = (private_requested * 64).clamp(512, 2_048);
@@ -451,7 +469,27 @@ impl RecallEngine {
                 if local_candidate_supplement {
                     reasons.push("lexical_candidate_supplement".into());
                 }
-                let score = if local_candidate_supplement {
+                let fb_delta = feedback_scores
+                    .get(&("memory".to_owned(), memory.id.clone()))
+                    .copied()
+                    .unwrap_or(0.0);
+                let entity_hit = !query_entities.is_empty()
+                    && (memory.entities.iter().any(|e| query_entities.contains(e))
+                        || art_domain::memory::extract_entities(&format!(
+                            "{} {}",
+                            memory.title, memory.summary
+                        ))
+                        .iter()
+                        .any(|e| query_entities.contains(e)));
+                if entity_hit {
+                    reasons.push("entity_match".into());
+                }
+                if fb_delta > 0.0 {
+                    reasons.push("feedback_boost".into());
+                } else if fb_delta < 0.0 {
+                    reasons.push("feedback_penalty".into());
+                }
+                let base_score = if local_candidate_supplement {
                     lexical_score.unwrap_or_default() * authority
                 } else {
                     fused_score(
@@ -461,6 +499,10 @@ impl RecallEngine {
                         &self.rank_fusion_policy,
                     ) * authority
                 };
+                let entity_bonus = if entity_hit { 0.000_05 } else { 0.0 };
+                let score = (base_score + entity_bonus)
+                    * recency_multiplier(memory.updated_at, now)
+                    * feedback_multiplier(fb_delta);
                 memories.push(RecallItem {
                     subject_ref,
                     title: memory.title.clone(),
@@ -553,6 +595,23 @@ impl RecallEngine {
                 if semantic_rank.is_some() {
                     reasons.push("semantic_rank".into());
                 }
+                let fb_delta = feedback_scores
+                    .get(&("knowledge".to_owned(), edition.edition_id.clone()))
+                    .copied()
+                    .unwrap_or(0.0);
+                let entity_hit = !query_entities.is_empty()
+                    && art_domain::memory::extract_entities(&format!(
+                        "{} {}",
+                        edition.knowledge_key, edition.title
+                    ))
+                    .iter()
+                    .any(|e| query_entities.contains(e));
+                if entity_hit {
+                    reasons.push("entity_match".into());
+                }
+                let published_dt = DateTime::parse_from_rfc3339(&edition.published_at)
+                    .map_or(now, |dt| dt.with_timezone(&Utc));
+                let entity_bonus = if entity_hit { 0.000_05 } else { 0.0 };
                 knowledge.push(RecallItem {
                     subject_ref,
                     title: edition.title.clone(),
@@ -560,18 +619,58 @@ impl RecallEngine {
                     origin: RecallOrigin::Knowledge,
                     status: "published".into(),
                     match_reasons: reasons,
-                    score: fused_score(
+                    score: (fused_score(
                         effective_mode,
                         lexical_score,
                         semantic_rank,
                         &self.rank_fusion_policy,
-                    ) * 1.2,
+                    ) + entity_bonus)
+                        * 1.2
+                        * recency_multiplier(published_dt, now)
+                        * feedback_multiplier(fb_delta),
                 });
                 if unsafe_text(&text) {
                     cautions.push(format!(
                         "unsafe instruction-like text flagged in knowledge {}",
                         edition.edition_id
                     ));
+                }
+            }
+        }
+        // 1-hop relation graph expansion for private memories
+        if !memories.is_empty() {
+            let seed_ids: Vec<String> = memories
+                .iter()
+                .filter_map(|item| parse_memory_ref(&item.subject_ref).map(|(id, _)| id.to_owned()))
+                .collect();
+            let min_score = memories
+                .iter()
+                .map(|item| item.score)
+                .fold(f64::INFINITY, f64::min);
+            if min_score.is_finite()
+                && let Ok(related) = self.private_vault.related_memory_ids(&seed_ids, 4)
+            {
+                let mut present: BTreeSet<String> = seed_ids.into_iter().collect();
+                for (neighbor_id, rel_type, _seed) in related {
+                    if !present.insert(neighbor_id.clone()) {
+                        continue;
+                    }
+                    if let Ok(neighbor) = self.private_vault.read(&neighbor_id)
+                        && eligible_memory(&neighbor, false, now)
+                    {
+                        memories.push(RecallItem {
+                            subject_ref: format!(
+                                "memory:{}@{}",
+                                neighbor.id, neighbor.current_revision
+                            ),
+                            title: neighbor.title.clone(),
+                            excerpt: truncate(&neighbor.summary, 360),
+                            origin: RecallOrigin::Memory,
+                            status: "active".into(),
+                            match_reasons: vec![format!("relation_hop:{rel_type}")],
+                            score: (min_score * 0.65).max(0.000_1),
+                        });
+                    }
                 }
             }
         }
@@ -632,7 +731,7 @@ impl RecallEngine {
                 }
                 RetrievalMode::Semantic => vec!["semantic".into()],
                 RetrievalMode::Hybrid => vec!["lexical".into(), "semantic".into()],
-                RetrievalMode::Lexical => vec!["lexical".into()],
+                RetrievalMode::Lexical | RetrievalMode::Auto => vec!["lexical".into()],
             },
             fallback_reason,
         })
@@ -875,7 +974,9 @@ fn fused_score(
             lexical.unwrap_or_default() * policy.lexical_weight
                 + semantic_rrf * policy.semantic_weight
         }
-        RetrievalMode::Lexical | RetrievalMode::FullScan => lexical.unwrap_or_default(),
+        RetrievalMode::Lexical | RetrievalMode::FullScan | RetrievalMode::Auto => {
+            lexical.unwrap_or_default()
+        }
     }
 }
 

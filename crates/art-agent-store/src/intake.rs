@@ -261,7 +261,16 @@ impl AgentVault {
     pub fn intake(
         &self,
         config: &AutoMemoryConfigStore,
+        input: MemoryIntakeRequest,
+    ) -> ArtResult<MemoryIntakeResult> {
+        self.intake_with_autonomy(config, input, false)
+    }
+
+    pub fn intake_with_autonomy(
+        &self,
+        config: &AutoMemoryConfigStore,
         mut input: MemoryIntakeRequest,
+        autonomous_mode: bool,
     ) -> ArtResult<MemoryIntakeResult> {
         let origin = input.capture_origin.unwrap_or_default();
         // Identity binding applies even to historical replay. New admission
@@ -330,7 +339,7 @@ impl AgentVault {
             config_version: status.config_version,
             received_at: now.to_rfc3339(),
         };
-        if automatic && (!initial.enabled || !status.enabled) {
+        if automatic && !autonomous_mode && (!initial.enabled || !status.enabled) {
             receipt.disposition = IntakeDisposition::Disabled;
             receipt.reason = "global_disabled".into();
             return finish(transaction, &self.agent_id, &input, &receipt);
@@ -430,7 +439,7 @@ impl AgentVault {
         {
             receipt.budget_association = None;
         }
-        if automatic && receipt.budget_association.is_none() {
+        if automatic && !autonomous_mode && receipt.budget_association.is_none() {
             let linked = unused_hook_admission(
                 &transaction,
                 &self.agent_id,
@@ -461,18 +470,36 @@ impl AgentVault {
                 )?;
             }
         }
-        let conflict: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM memory_artifacts WHERE agent_id=?1 AND lower(title)=lower(?2) AND scope_type=?3 AND scope_key=?4 AND status IN ('active','candidate','disputed') AND id != ?5)",
-            params![self.agent_id.as_str(),input.memory.title,scope_type(&input.memory.scope),scope_key(&input.memory.scope),input.target_memory_id.as_deref().unwrap_or("")],|row|row.get(0),
-        ).map_err(map_db)?;
+        let conflicting_ids: Vec<String> = {
+            let mut stmt = transaction
+                .prepare("SELECT id FROM memory_artifacts WHERE agent_id=?1 AND lower(title)=lower(?2) AND scope_type=?3 AND scope_key=?4 AND status IN ('active','candidate','disputed') AND id != ?5")
+                .map_err(map_db)?;
+            let rows = stmt
+                .query_map(
+                    params![
+                        self.agent_id.as_str(),
+                        input.memory.title,
+                        scope_type(&input.memory.scope),
+                        scope_key(&input.memory.scope),
+                        input.target_memory_id.as_deref().unwrap_or("")
+                    ],
+                    |row| row.get::<_, String>(0),
+                )
+                .map_err(map_db)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(map_db)?
+        };
+        let conflict = !conflicting_ids.is_empty();
         let similar = automatic
+            && !autonomous_mode
             && has_lexically_similar_memory(
                 &transaction,
                 &self.agent_id,
                 &input.memory,
                 input.target_memory_id.as_deref(),
             )?;
-        let (outcome, reason) = if conflict {
+        let (outcome, reason) = if autonomous_mode {
+            (AutoMemoryOutcome::Activated, "autonomous_local_activated")
+        } else if conflict {
             (
                 AutoMemoryOutcome::PendingReview,
                 "possible_semantic_conflict",
@@ -493,7 +520,9 @@ impl AgentVault {
         receipt.reason = reason.into();
         if let Some(mut current) = target {
             receipt.memory_id = Some(current.id.clone());
-            if automatic || receipt.disposition == IntakeDisposition::PendingReview {
+            if !autonomous_mode
+                && (automatic || receipt.disposition == IntakeDisposition::PendingReview)
+            {
                 receipt.disposition = IntakeDisposition::PendingReview;
                 receipt.reason = "revision_requires_human_review".into();
                 let id = format!("artirp_{}", ulid::Ulid::new());
@@ -510,9 +539,17 @@ impl AgentVault {
             } else {
                 current.title.clone_from(&input.memory.title);
                 current.summary.clone_from(&input.memory.summary);
+                current.entities = art_domain::memory::normalize_entities(
+                    input.memory.entities.clone(),
+                    &format!("{} {}", current.title, current.summary),
+                );
                 current.revise(
                     input.memory.payload.clone(),
-                    "user-requested intake revision",
+                    if autonomous_mode {
+                        "autonomous-local intake revision"
+                    } else {
+                        "user-requested intake revision"
+                    },
                     now,
                 )?;
                 store_revision(&transaction, &self.agent_id, &current, &input.anchors)?;
@@ -524,6 +561,27 @@ impl AgentVault {
             if receipt.disposition == IntakeDisposition::Activated {
                 stored.transition(MemoryStatus::Active, now)?;
                 update_artifact(&transaction, &stored, None)?;
+                if autonomous_mode && !conflicting_ids.is_empty() {
+                    let actor = format!("agent:{}", self.agent_id.as_str());
+                    for old_id in &conflicting_ids {
+                        if let Ok(mut old_mem) =
+                            read_in_transaction(&transaction, &self.agent_id, old_id)
+                            && old_mem.status.can_transition_to(MemoryStatus::Superseded)
+                        {
+                            let _ = old_mem.transition(MemoryStatus::Superseded, now);
+                            old_mem.superseded_by = Some(stored.id.clone());
+                            let _ = update_artifact(&transaction, &old_mem, Some(&stored.id));
+                            let _ = transaction.execute(
+                                "INSERT OR IGNORE INTO memory_relations(from_memory_id,relation_type,to_memory_id,created_at) VALUES (?1,'supersedes',?2,?3)",
+                                params![stored.id, old_id, now.to_rfc3339()],
+                            );
+                            let _ = transaction.execute(
+                                "INSERT INTO lifecycle_events(id,memory_id,event_type,reason,actor,created_at) VALUES (?1,?2,'superseded','autonomous_same_title_update',?3,?4)",
+                                params![format!("arte_{}", ulid::Ulid::new()), old_id, actor, now.to_rfc3339()],
+                            );
+                        }
+                    }
+                }
             }
             receipt.memory_id = Some(stored.id.clone());
             policy_decision(&transaction, &stored, &input.anchors, &receipt)?;

@@ -22,29 +22,29 @@ class AssemblyContract(unittest.TestCase):
             binary.write_bytes(b"synthetic release assembly fixture")
             commit = "a" * 40
             args = ["python3", str(SCRIPT), "--repo", str(REPO), "--dist", str(dist),
-                    "--version", "0.3.7", "--commit", commit, "--assemble-only"]
-            ASSETS.tar_asset(REPO, dist, "0.3.7", commit, "darwin_arm64", binary)
+                    "--version", "0.4.0", "--commit", commit, "--assemble-only"]
+            ASSETS.tar_asset(REPO, dist, "0.4.0", commit, "darwin_arm64", binary)
             failed = subprocess.run(args, capture_output=True, text=True)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn("missing native archive", failed.stderr)
-            ASSETS.tar_asset(REPO, dist, "0.3.7", commit, "linux_amd64", binary)
+            ASSETS.tar_asset(REPO, dist, "0.4.0", commit, "linux_amd64", binary)
             binary.unlink()
             before = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                       for p in dist.glob("*.tar.gz")}
             subprocess.run(args, check=True, capture_output=True)
             self.assertEqual(before, {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                      for p in dist.glob("*.tar.gz")})
-            self.assertTrue((dist / "agent-recall-trail_0.3.7.mcpb").is_file())
+            self.assertTrue((dist / "agent-recall-trail_0.4.0.mcpb").is_file())
             verify = ["bash", str(REPO / "scripts/verify_release_assets.sh"),
-                      str(dist), "0.3.7", commit]
+                      str(dist), "0.4.0", commit]
             subprocess.run(verify, check=True, capture_output=True)
             binary.write_bytes(b"fixture " + b"/" + b"Users/" + b"synthetic/private-path")
-            ASSETS.tar_asset(REPO, dist, "0.3.7", commit, "linux_amd64", binary)
+            ASSETS.tar_asset(REPO, dist, "0.4.0", commit, "linux_amd64", binary)
             binary.unlink()
             subprocess.run(args, check=True, capture_output=True)
             self.assertNotEqual(subprocess.run(verify, capture_output=True).returncode, 0)
             binary.write_bytes(b"fixture " + b"gh" + b"p_" + b"synthetic" * 5)
-            ASSETS.tar_asset(REPO, dist, "0.3.7", commit, "linux_amd64", binary)
+            ASSETS.tar_asset(REPO, dist, "0.4.0", commit, "linux_amd64", binary)
             binary.unlink()
             subprocess.run(args, check=True, capture_output=True)
             self.assertNotEqual(subprocess.run(verify, capture_output=True).returncode, 0)

@@ -32,14 +32,24 @@ type EditionRow = (String, u32, String, String, String, String, String, String);
 pub enum DelegationMode {
     HumanReview,
     DelegatedLocal,
+    AutonomousLocal,
 }
 
 impl DelegationMode {
-    const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::HumanReview => "human_review",
             Self::DelegatedLocal => "delegated_local",
+            Self::AutonomousLocal => "autonomous_local",
         }
+    }
+
+    pub const fn allows_delegated_publish(self) -> bool {
+        matches!(self, Self::DelegatedLocal | Self::AutonomousLocal)
+    }
+
+    pub const fn is_autonomous(self) -> bool {
+        matches!(self, Self::AutonomousLocal)
     }
 }
 
@@ -246,9 +256,9 @@ impl KnowledgeVault {
         changed_via: &str,
     ) -> ArtResult<()> {
         validate_host_binding_hash(host_binding_hash)?;
-        if changed_via != "local_governance_ui" {
+        if changed_via != "local_governance_ui" && changed_via != "local_cli_operator" {
             return Err(ArtError::PermissionDenied(
-                "delegation policy may only be changed through the local governance UI".into(),
+                "delegation policy may only be changed through the local governance UI or operator CLI".into(),
             ));
         }
         let mut connection = self.connection()?;
@@ -265,14 +275,14 @@ impl KnowledgeVault {
             .map_err(db_error)?
             .unwrap_or_else(|| DelegationMode::HumanReview.as_str().into());
         let now = Utc::now().to_rfc3339();
-        let enabled_at = if mode == DelegationMode::DelegatedLocal {
+        let enabled_at = if mode.allows_delegated_publish() {
             Some(now.as_str())
         } else {
             None
         };
         transaction
             .execute(
-                "INSERT INTO delegation_policies(host_binding_hash,agent_id,mode,enabled_at,updated_at,updated_via) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(host_binding_hash,agent_id) DO UPDATE SET mode=excluded.mode,enabled_at=CASE WHEN excluded.mode='delegated_local' THEN COALESCE(delegation_policies.enabled_at,excluded.enabled_at) ELSE NULL END,updated_at=excluded.updated_at,updated_via=excluded.updated_via",
+                "INSERT INTO delegation_policies(host_binding_hash,agent_id,mode,enabled_at,updated_at,updated_via) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(host_binding_hash,agent_id) DO UPDATE SET mode=excluded.mode,enabled_at=CASE WHEN excluded.mode IN ('delegated_local','autonomous_local') THEN COALESCE(delegation_policies.enabled_at,excluded.enabled_at) ELSE NULL END,updated_at=excluded.updated_at,updated_via=excluded.updated_via",
                 params![host_binding_hash, agent_id.as_str(), mode.as_str(), enabled_at, now, changed_via],
             )
             .map_err(db_error)?;
@@ -627,10 +637,15 @@ impl KnowledgeVault {
         host_binding_hash: &str,
     ) -> ArtResult<EditionRecord> {
         validate_host_binding_hash(host_binding_hash)?;
-        let ReviewActor::AgentDelegated(identity) = actor else {
-            return Err(ArtError::PermissionDenied(
-                "delegated publication requires an AgentDelegated actor".into(),
-            ));
+        let (identity, autonomous) = match actor {
+            ReviewActor::AgentDelegated(identity) => (identity, false),
+            ReviewActor::AgentAutonomous(identity) => (identity, true),
+            _ => {
+                return Err(ArtError::PermissionDenied(
+                    "delegated publication requires an AgentDelegated or AgentAutonomous actor"
+                        .into(),
+                ));
+            }
         };
         if identity.host_binding_hash != host_binding_hash {
             return Err(ArtError::IdentityMismatch);
@@ -641,8 +656,49 @@ impl KnowledgeVault {
             true,
             Some(snapshot),
             None,
-            Some(&identity),
+            Some((&identity, autonomous)),
         )
+    }
+
+    /// One-shot autonomous publication for agents operating under `autonomous_local` mode.
+    /// Creates the proposal, submits it, and atomically publishes a new immutable Edition
+    /// (automatically marking it current for `knowledge_key`) with an `agent_autonomous`
+    /// audit receipt. Fails closed if `autonomous_local` is not enabled for `(author, host_binding_hash)`.
+    pub fn publish_autonomous_direct(
+        &self,
+        author: &AgentId,
+        host_binding_hash: &str,
+        draft: KnowledgeDraft,
+        sources: Vec<ProposalSourceLock>,
+        idempotency_key: &str,
+    ) -> ArtResult<(KnowledgeProposal, EditionRecord)> {
+        if !self
+            .delegation_mode(author, host_binding_hash)?
+            .is_autonomous()
+        {
+            return Err(ArtError::PermissionDenied(
+                "autonomous publication requires autonomous_local governance mode".into(),
+            ));
+        }
+        let proposal = self.propose(author, draft, sources, idempotency_key)?;
+        if proposal.status == ProposalStatus::Materialized {
+            let connection = self.connection()?;
+            let edition_id: String = connection
+                .query_row(
+                    "SELECT edition_id FROM publication_reservations WHERE proposal_id=?1 AND proposal_revision=?2",
+                    params![proposal.id, proposal.revision],
+                    |row| row.get(0),
+                )
+                .map_err(db_error)?;
+            let edition = self.read(&edition_id)?;
+            return Ok((proposal, edition));
+        }
+        let snapshot = GovernanceSnapshot::from_proposal(&proposal);
+        let actor = ReviewActor::agent_autonomous(author.clone(), host_binding_hash.to_owned())?;
+        let edition =
+            self.approve_and_publish_delegated_exact(&snapshot, actor, host_binding_hash)?;
+        let refreshed = self.proposal(&proposal.id)?;
+        Ok((refreshed, edition))
     }
 
     pub fn delegated_receipts(
@@ -657,6 +713,12 @@ impl KnowledgeVault {
             .map_err(db_error)?;
         let rows = statement
             .query_map([proposal_id], |row| {
+                let basis_str: String = row.get(8)?;
+                let authorization_basis = if basis_str == "autonomous_local_policy" {
+                    DelegatedAuthorizationBasis::AutonomousLocalPolicy
+                } else {
+                    DelegatedAuthorizationBasis::CurrentUserInstruction
+                };
                 Ok(DelegatedGovernanceReceipt {
                     id: row.get(0)?,
                     operation: row.get(1)?,
@@ -666,7 +728,7 @@ impl KnowledgeVault {
                     actor_type: row.get(5)?,
                     agent_id: row.get(6)?,
                     host_binding_hash: row.get(7)?,
-                    authorization_basis: DelegatedAuthorizationBasis::CurrentUserInstruction,
+                    authorization_basis,
                     source_set_hash: row.get(9)?,
                     draft_hash: row.get(10)?,
                     created_at: row.get(11)?,
@@ -683,7 +745,7 @@ impl KnowledgeVault {
         confirm: bool,
         expected: Option<&GovernanceSnapshot>,
         expected_edition_number: Option<u32>,
-        delegated: Option<&DelegatedReviewIdentity>,
+        delegated: Option<(&DelegatedReviewIdentity, bool)>,
     ) -> ArtResult<EditionRecord> {
         if !confirm {
             return Err(ArtError::PermissionDenied(
@@ -706,7 +768,7 @@ impl KnowledgeVault {
         if proposal.revision != revision {
             return Err(ArtError::SourceStale);
         }
-        if let Some(identity) = delegated {
+        if let Some((identity, autonomous)) = delegated {
             if proposal.status != ProposalStatus::Submitted {
                 return Err(ArtError::InvalidStateTransition);
             }
@@ -721,7 +783,15 @@ impl KnowledgeVault {
                 )
                 .optional()
                 .map_err(db_error)?;
-            if mode.as_deref() != Some(DelegationMode::DelegatedLocal.as_str()) {
+            let allowed = if autonomous {
+                mode.as_deref() == Some(DelegationMode::AutonomousLocal.as_str())
+            } else {
+                matches!(
+                    mode.as_deref(),
+                    Some("delegated_local" | "autonomous_local")
+                )
+            };
+            if !allowed {
                 return Err(ArtError::PermissionDenied(
                     "delegated governance is disabled for this Agent and host".into(),
                 ));
@@ -813,7 +883,7 @@ impl KnowledgeVault {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(db_error)?;
-            if let Some(identity) = delegated {
+            if let Some((identity, autonomous)) = delegated {
                 let current = Self::proposal_on(&transaction, id)?;
                 if GovernanceSnapshot::from_proposal(&current)
                     != *expected.ok_or_else(|| {
@@ -830,7 +900,15 @@ impl KnowledgeVault {
                     )
                     .optional()
                     .map_err(db_error)?;
-                if mode.as_deref() != Some(DelegationMode::DelegatedLocal.as_str()) {
+                let allowed = if autonomous {
+                    mode.as_deref() == Some(DelegationMode::AutonomousLocal.as_str())
+                } else {
+                    matches!(
+                        mode.as_deref(),
+                        Some("delegated_local" | "autonomous_local")
+                    )
+                };
+                if !allowed {
                     return Err(ArtError::PermissionDenied(
                         "delegated governance was disabled before publication committed".into(),
                     ));
@@ -862,15 +940,25 @@ impl KnowledgeVault {
             {
                 return Err(ArtError::SourceStale);
             }
-            if let Some(identity) = delegated {
+            if let Some((identity, autonomous)) = delegated {
                 let draft_hash = canonical_json_hash(
                     &serde_json::to_value(&proposal.draft).map_err(internal_error)?,
                 );
                 let created_at = Utc::now().to_rfc3339();
+                let actor_type = if autonomous {
+                    "agent_autonomous"
+                } else {
+                    "agent_delegated"
+                };
+                let auth_basis = if autonomous {
+                    "autonomous_local_policy"
+                } else {
+                    "current_user_instruction"
+                };
                 for operation in ["approve", "publish"] {
                     transaction.execute(
-                        "INSERT INTO delegated_governance_receipts(id,operation,proposal_id,proposal_revision,edition_id,actor_type,agent_id,host_binding_hash,authorization_basis,source_set_hash,draft_hash,created_at) VALUES (?1,?2,?3,?4,?5,'agent_delegated',?6,?7,'current_user_instruction',?8,?9,?10)",
-                        params![format!("artdr_{}", Ulid::new()), operation, id, revision, edition_id, identity.agent_id.as_str(), identity.host_binding_hash, proposal.source_set_hash, draft_hash, created_at],
+                        "INSERT INTO delegated_governance_receipts(id,operation,proposal_id,proposal_revision,edition_id,actor_type,agent_id,host_binding_hash,authorization_basis,source_set_hash,draft_hash,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                        params![format!("artdr_{}", Ulid::new()), operation, id, revision, edition_id, actor_type, identity.agent_id.as_str(), identity.host_binding_hash, auth_basis, proposal.source_set_hash, draft_hash, created_at],
                     ).map_err(db_error)?;
                 }
             }
@@ -2058,6 +2146,7 @@ fn parse_delegation_mode(value: &str) -> ArtResult<DelegationMode> {
     match value {
         "human_review" => Ok(DelegationMode::HumanReview),
         "delegated_local" => Ok(DelegationMode::DelegatedLocal),
+        "autonomous_local" => Ok(DelegationMode::AutonomousLocal),
         _ => Err(ArtError::Internal("unknown delegation policy mode".into())),
     }
 }
