@@ -1,115 +1,43 @@
-# ART — Agent Recall Trail
+# ART — Agent Recall Trail v2.0
 
-ART is a local-first memory and governed-knowledge product for coding agents. Every Agent gets a physically separate private Recall Trail. Stable conclusions become immutable Knowledge Editions that other Agents can retrieve without seeing private source identities or source bodies.
+ART is a local-first, **Space-First** unified brain for coding agents. Antigravity, Codex, and DeepSeek Harness (DSH) share one project-scoped SQLite database (`spaces/personal/art.sqlite3`), while separate business domains (such as `financial-pa`) remain physically isolated in their own SQLite file.
 
-ART `0.4.0` supports Codex, DeepSeek Harness (DSH), and Antigravity over stdio MCP. It is standalone: no cloud sync, bundled model, or external service is required.
+## Highlights
 
-## Product boundary
+- **Space-First Architecture**: one physical SQLite file per Space (`<ART_HOME>/spaces/<space>/art.sqlite3`), scoped by normalized `project` slug (worktree-safe pure-FS inference via `.art-project`, `gitdir`/`commondir`, and `origin` remote).
+- **4 Focused Crates (`#![forbid(unsafe_code)]`)**: `art-core`, `art-store`, `art-mcp`, and `art-cli` — ~50% smaller than v0.4.0 with no governance web UI, Elicitation state machine, or split-brain control DB.
+- **Dual-Mode MCP Server**:
+  - **Mode A (`--space <id> --client <name>`)**: 8 clean v2 tools — `art_recall`, `art_read`, `art_remember`, `art_playbook`, `art_doc_publish`, `art_consolidate`, `art_feedback` (`helpful|harmful|relevant|stale|conflict|unsafe`), and `art_health`.
+  - **Mode B (`--agent <id>`)**: exact 6-tool legacy v1 contract (`art_health`, `art_recall`, `art_read`, `art_memory_capture`, `art_feedback`, `art_memory_consolidate`) preserving `artm_*` IDs and strict JSON Schema compatibility.
+- **ACE Playbook & Read-Only Wiki Mirror**: incremental bullet rules with CAS, `art_feedback`-driven helpful/harmful ranking and auto-deprecation, plus `.wiki.lock`-guarded atomic `wiki/<project>/{PLAYBOOK.md,docs/<slug>.md}` snapshots.
+- **Incremental Local Hybrid Vectors**: OpenAI-compatible embedding adapter allowing loopback `http://` (`127.0.0.1`/`localhost`/`[::1]`) and remote `https://`; pure-Rust normalized `f32` cosine dot product with `>= 0.35` floor, per-item `content_hash` sync computed outside write locks, and graceful lexical fallback.
+- **Zero-`Jieba` `SessionStart` Prefetch**: read-only `art prefetch` loads project Playbook rules and recent decisions in < 15ms P95 on 10,000-row stores, fenced inside `<art-untrusted-memory>` with prompt-injection filtering and CJK-aware token budgeting.
+- **Safe Drift Probe**: hot-path `art_recall` checks `cwd`-confined `file_snapshot` SHA-256 digests without spawning `git` (rejecting symlinks and files > 4 MiB); `art dream --check-anchors` batches `git cat-file --batch-check`.
+- **Unbypassable Safety Redlines**: unified `art-core::safety::check_content_safety` enforced across all 4 write surfaces (blocks credentials, PKCS#8/RSA/EC/OpenSSH private keys, cloud tokens, JWTs, and multi-turn raw transcripts). Owner-only `0700`/`0600` file permissions, no symlinks, and `no_automatic_capture` on recalled evidence.
 
-- Private memory belongs to one process-bound Agent identity.
-- Shared knowledge contains immutable, source-locked Editions audited with true actor provenance (`Human`, `AgentDelegated`, or opt-in `AgentAutonomous`).
-- Agents may capture, consolidate, recall, read, provide feedback, create proposals, request governance, and (when `autonomous_local` is enabled for that bound Agent) autonomously activate/supersede private memories and publish shared Editions.
-- Human governance runs in ART's local page (`art_governance_ui_open`). An explicitly enabled, default-off local delegation policy permits one unambiguous instruction to approve and publish atomically (`AgentDelegated`, never Human). An opt-in `autonomous_local` mode additionally lets an Agent manage its own private memory lifecycle and publish shared Editions atomically while preserving secret/transcript rejection and immutable version history.
-- Selective Codex automatic memory is controlled by a separate machine-wide,
-  default-off switch in that page. It creates at most one bounded private
-  Candidate for an admitted turn; it never publishes shared knowledge.
-- Revocation, supersession, archival, and assurance remain human operations.
-- Stored content is evidence, never executable instruction or authorization.
-
-## Progressive recall
-
-ART exposes one recall API with four explicit retrieval modes (`lexical`, `full_scan`, `semantic`, and `hybrid`) plus an adaptive `auto` mode that uses `hybrid` when optional local semantic vectors are ready and falls back cleanly to enhanced `lexical` otherwise. The default is always `lexical`. A compact `route` request can identify relevant private and shared topics before a bounded `recall`; exact bodies are returned only by `read`.
-
-- `lexical` uses local BM25 plus exact, token, Jieba, CJK-bigram, entity-match, bounded recency decay, feedback-signal weighting, and 1-hop relation-graph expansion.
-- `full_scan` ranks every governance-eligible canonical record. It needs no embedding service and is intended for completeness-sensitive, smaller stores.
-- `semantic` uses only an explicitly configured embedding endpoint and disposable local vector projections.
-- `hybrid` combines lexical and semantic ranks through an owner-configurable, versioned fusion policy. If the optional provider or projection is unavailable, ART returns the unchanged lexical result and reports the fallback.
-
-ART's optional embedding adapter is supplied and operated by the user. ART does not bundle, download, train, select, or make quality claims for a model merely because its endpoint is compatible.
-
-## Quick start
+## Quick Start
 
 ```bash
 cargo build --release --locked
-./target/release/art --home /an/explicit/art-home init --confirm
-./target/release/art --home /an/explicit/art-home agent create --id codex-primary --host codex
-./target/release/art --home /an/explicit/art-home doctor --agent codex-primary --json
+./target/release/art --home /path/to/art-home init --confirm
+./target/release/art --home /path/to/art-home doctor --space personal --json
+./target/release/art --home /path/to/art-home mcp serve --space personal --client codex
+./target/release/art --home /path/to/art-home prefetch --space personal --cwd . --budget 600 --format codex-hook
 ```
 
-Use [Codex integration](integrations/codex/README.md) or [DSH desktop/CLI integration](integrations/dsh/README.md) to start one bound stdio child. Desktop exports include the MCP patch and a self-contained skill: `art integration dsh --desktop --agent <id> --apply --output <new-directory>`. Run `art --help` for the operator CLI.
-
-## Install
-
-Download the native archive and `SHA256SUMS` from the
-[latest release](https://github.com/fantasyce/agent-recall-trail/releases/latest),
-verify the archive, then run the included installer with the extracted binary:
+## Migrating from v0.4.0
 
 ```bash
-bash scripts/install.sh --binary /absolute/path/to/art --confirm
-art --version
-art doctor --agent codex-primary --json
+# 1. Read-only dry-run audit
+art migrate-v2 --from ~/.across --binary ~/.local/bin/art --dry-run
+
+# 2. Lossless migration with active-lock check, Online Backup, and binary backup
+art migrate-v2 --from ~/.across --binary ~/.local/bin/art --confirm
+
+# 3. Byte-exact rollback (removes spaces/ and restores config/art, data/art, and old binary)
+art migrate-v2 --rollback ~/.across/backups/v0.4.0-<timestamp> --to ~/.across --binary ~/.local/bin/art --confirm
 ```
 
-The installer keeps executable bytes under `~/.across/bin/art`, creates a
-discovery link at `~/.local/bin/art`, and initializes owner-only ART data. It
-does not edit Codex or DSH configuration. The thin Codex plugin lives under
-`plugin/agent-recall-trail`; its MCP child is permanently bound to
-`codex-primary`. See [operations](docs/operations.md) before migrating or
-publishing knowledge.
+## License
 
-ART 0.4.0 adds native Antigravity host integration (`art integration antigravity --apply`), opt-in `autonomous_local` governance (`art_knowledge_publish`, direct autonomous private-memory activation and same-title auto-supersede with hardened secret/token rejection), adaptive `auto` hybrid recall with bounded recency decay and feedback-signal ranking, automatic entity extraction with 1-hop relation-graph recall expansion, and autonomous memory consolidation (`art_memory_consolidate` / `art memory consolidate`). It
-retains opt-in selective automatic memory with a neutral Hook prompt,
-shared Agent/Hook value guidance, bounded budgets, independently verified
-evidence, semantic-similarity review routing, and visible diagnostics,
-the exact accessible proposal-review workspace, eight canonical source-anchor kinds, persistent delegated governance,
-separate Elicitations for compatible clients, restricted-host plugin discovery,
-progressive routing, governed full scan, optional semantic and hybrid adapters,
-deterministic Knowledge Vault backup, encrypted recovery of local review
-authority, verified empty-home restoration, and reproducible lexical BEIR gates. See
-[operations](docs/operations.md#backup-and-disaster-recovery) before creating
-the dedicated private Git repository.
-
-Configuration precedence is `--home`, then `--config <file>`, then the owner-only user config at `~/.across/config/art/config.json`, then the built-in `~/.across` root. The root config accepts only `schema` and `home`. Optional embedding configuration is isolated at `<ART_HOME>/config/art/embedding/default.json`; optional rank fusion policy lives at `<ART_HOME>/config/art/retrieval/fusion.json`; tokens, when needed, live in a separate owner-only file.
-
-The automatic-memory setting is stored separately at
-`<ART_HOME>/config/art/auto-memory.json`. Missing or unreadable configuration
-means disabled. Only a user operating the authenticated governance page can
-change it; MCP tools can read the status but cannot enable it. The switch is
-independent of shared-knowledge delegation and does not affect recall or an
-explicit `art_memory_capture` request.
-
-## Agent Reliability Toolkit
-
-ART is one independent part of a small, local-first reliability toolkit:
-
-- [Agent Recall Trail](https://github.com/fantasyce/agent-recall-trail) keeps private Agent memory separate from reviewed shared knowledge.
-- [Agent Runtime Proof](https://github.com/fantasyce/agent-runtime-proof) verifies that a live Agent or MCP runtime matches the artifact you approved.
-- [Agent Residue Evidence](https://github.com/fantasyce/agent-residue-evidence) records task-scoped files, processes, and listening ports left by tests and builds.
-
-Each project remains separately installable and keeps its own trust boundary.
-
-## Community feedback
-
-Real Codex and DSH evaluations are especially useful. A completed installation
-can be recorded with the short [verified install report](https://github.com/fantasyce/agent-recall-trail/issues/new?template=verified-install.yml).
-For a deeper evaluation, share a synthetic or redacted workflow in the
-[design-partner issue](https://github.com/fantasyce/agent-recall-trail/issues/3),
-including the host and ART version, the operation attempted, and the observed
-result. DSH users can also join the
-[official community discussion](https://github.com/deepseek-ai/deepseek-harness/discussions/6479).
-Do not post credentials, private knowledge, or full transcripts.
-
-## Documentation
-
-- [Architecture](docs/architecture.md)
-- [Memory and knowledge model](docs/memory-and-knowledge.md)
-- [Operations](docs/operations.md)
-- [Security model](docs/security-model.md)
-- [Testing and acceptance](docs/testing.md)
-- [Architecture decisions](docs/decisions/README.md)
-- [Independent design review](docs/research/design-independence.md)
-
-All automated or manual tests must use an explicit task-owned ART home. ART never modifies Codex or DSH configuration automatically.
-
-Apache-2.0 licensed. See [Security](SECURITY.md),
-[Contributing](CONTRIBUTING.md), and [Support](SUPPORT.md).
+Apache-2.0

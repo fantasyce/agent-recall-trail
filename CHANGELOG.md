@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.0.0 - 2026-12-25
+
+- **Space-First unified local brain**: Antigravity, Codex, and DSH share one
+  project-scoped `spaces/personal/art.sqlite3` database while separate domains
+  (e.g., `financial-pa`) stay physically isolated in dedicated SQLite files.
+- **Radical subtraction (6 → 4 crates, ~49% smaller `src/`)**: consolidated into
+  `art-core`, `art-store`, `art-mcp`, and `art-cli`; removed `governance_ui`,
+  MCP Elicitation, `art-control` split-brain approvals, `backup.rs`, and
+  `navigation.rs`; runtime dependencies clean (`rcgen`/`rustls` dev-only).
+- **Dual-mode MCP routing**: `--space <id> --client <name>` exposes 8 clean v2
+  tools (`art_recall`, `art_read`, `art_remember`, `art_playbook`,
+  `art_doc_publish`, `art_consolidate`, `art_feedback` 6-value enum,
+  `art_health`); `--agent <id>` keeps the exact 6-tool legacy v1 contract for
+  zero-code-change downstream compatibility.
+- **Incremental loopback/HTTPS hybrid vectors**: allows loopback HTTP
+  (`127.0.0.1`/`localhost`/`[::1]`) and remote `https://`; pure-Rust `f32`
+  cosine dot product (`#![forbid(unsafe_code)]`) with `>= 0.35` floor and
+  per-item `content_hash` alignment computed strictly outside write locks.
+- **ACE Playbook + atomic read-only Wiki mirror**: incremental `art_playbook`
+  mutations with CAS, unified `art_feedback` helpful/harmful linkage and
+  auto-deprecation, and `.wiki.lock`-guarded atomic `wiki/` exports.
+- **Zero-`Jieba` `SessionStart` prefetch & safe drift probe**: read-only `art
+  prefetch` (`p95 ~14ms` on 10,000 rows) wrapped in `<art-untrusted-memory>`
+  with prompt-injection filtering and CJK token budgeting; pure-FS hot-path
+  `drift_warning` confined to canonicalized `cwd` (no `git` subprocesses).
+- **Lossless `art migrate-v2` & byte-exact `--rollback`**: active-lock
+  fail-closed check, `wal_checkpoint(TRUNCATE)` + Online Backup API, binary
+  backup (including symlink target), dynamic enumeration of all v0.4.0 vaults
+  and portable `knowledge-vault` editions, and idempotent re-runs.
+
 ## 0.4.0 - 2026-11-30
 
 - Added native Antigravity host support (`HostKind::Antigravity`) and one-command

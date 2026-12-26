@@ -105,7 +105,7 @@ pub fn migrate_v2(opts: &MigrateOptions) -> ArtResult<MigrationReport> {
         ));
     }
     let agents_dir = opts.from_home.join("data/art/agents");
-    let control_db = opts.from_home.join("data/art/control/art-control.sqlite3");
+    let control_db = locate_control_db(&opts.from_home);
 
     let discovered_agents = enumerate_agent_vaults(&agents_dir)?;
     // 1. Fail-closed active-lock check across EVERY discovered DB.
@@ -383,7 +383,7 @@ fn create_snapshot_backup(
 
     let mut files = BTreeMap::new();
 
-    // Backup config/art and data/art non-DB files first.
+    // Backup config/art and data/art non-DB files (plus historical *.pre-v4*.sqlite3 archives).
     for sub in ["config/art", "data/art"] {
         let src = opts.from_home.join(sub);
         if src.is_dir() {
@@ -391,7 +391,7 @@ fn create_snapshot_backup(
         }
     }
 
-    // Online-backup every discovered SQLite DB after WAL checkpoint.
+    // Online-backup every discovered active SQLite DB after WAL checkpoint.
     let mut all_dbs: Vec<PathBuf> = vaults.iter().map(|(_, p)| p.clone()).collect();
     if control_db.is_file() {
         all_dbs.push(control_db.to_path_buf());
@@ -883,12 +883,20 @@ fn migrate_knowledge_editions(
     with_write_tx(&mut dst, |tx| {
         for (_ed_id, key, _ed_num, title, md_path_raw, manifest_path_raw, pub_at) in &rows {
             let doc_key = normalize_project_slug(key);
-            let md_path = resolve_edition_path(from_home, md_path_raw);
-            let markdown = fs::read_to_string(&md_path).unwrap_or_default();
-            if markdown.is_empty() {
-                continue;
+            let md_path = resolve_edition_path(from_home, control_db, md_path_raw);
+            let markdown = fs::read_to_string(&md_path).map_err(|e| {
+                ArtError::Io(format!(
+                    "missing active Knowledge Edition markdown for '{key}' at {}: {e}",
+                    md_path.display()
+                ))
+            })?;
+            if markdown.trim().is_empty() {
+                return Err(ArtError::Io(format!(
+                    "active Knowledge Edition markdown for '{key}' is empty at {}",
+                    md_path.display()
+                )));
             }
-            let manifest_path = resolve_edition_path(from_home, manifest_path_raw);
+            let manifest_path = resolve_edition_path(from_home, control_db, manifest_path_raw);
             let (applicability, source_refs_json) = fs::read(&manifest_path)
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
@@ -937,10 +945,28 @@ fn migrate_knowledge_editions(
     Ok(count)
 }
 
-fn resolve_edition_path(from_home: &Path, raw: &str) -> PathBuf {
+fn locate_control_db(from_home: &Path) -> PathBuf {
+    let primary = from_home.join("data/art/knowledge-vault/art-control.sqlite3");
+    if primary.is_file() {
+        return primary;
+    }
+    from_home.join("data/art/control/art-control.sqlite3")
+}
+
+fn resolve_edition_path(from_home: &Path, control_db: &Path, raw: &str) -> PathBuf {
     let p = Path::new(raw);
-    if p.is_file() {
+    if p.is_absolute() && p.is_file() {
         return p.to_path_buf();
+    }
+    if let Some(parent) = control_db.parent() {
+        let rel_to_ctrl = parent.join(raw);
+        if rel_to_ctrl.is_file() {
+            return rel_to_ctrl;
+        }
+    }
+    let rel_to_kv = from_home.join("data/art/knowledge-vault").join(raw);
+    if rel_to_kv.is_file() {
+        return rel_to_kv;
     }
     from_home.join(raw.trim_start_matches('/'))
 }
@@ -1025,7 +1051,9 @@ fn copy_dir_skip_sqlite_wal(src: &Path, dst: &Path) -> ArtResult<()> {
         let name_str = name.to_string_lossy();
         if p.is_dir() {
             copy_dir_skip_sqlite_wal(&p, &dst.join(&name))?;
-        } else if !name_str.ends_with(".sqlite3")
+        } else if name_str != "art.sqlite3"
+            && name_str != "art-control.sqlite3"
+            && name_str != "knowledge.sqlite3"
             && !name_str.ends_with(".sqlite3-wal")
             && !name_str.ends_with(".sqlite3-shm")
         {

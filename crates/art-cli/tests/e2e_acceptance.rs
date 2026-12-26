@@ -471,29 +471,29 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
         &[("artm_FPA1", "active", "semantic", "Financial PA isolated note")],
     );
 
-    // Control DB with 1 active Knowledge Edition + 1 revoked edition
+    // Control DB with 1 active Knowledge Edition (portable relative path under knowledge-vault/) + 1 revoked edition
     let kv_dir = home.join("data/art/knowledge-vault");
-    fs::create_dir_all(&kv_dir).unwrap();
-    let md_path = kv_dir.join("ed1.md");
-    let mf_path = kv_dir.join("ed1.json");
+    let ed_dir = kv_dir.join("editions/shared-guide");
+    fs::create_dir_all(&ed_dir).unwrap();
+    let md_path = ed_dir.join("0001.md");
+    let mf_path = ed_dir.join("0001.json");
     fs::write(&md_path, "# Migrated Knowledge\nShared content.").unwrap();
     fs::write(&mf_path, "{\"applicability\":\"all\"}").unwrap();
 
-    let ctrl_db = home.join("data/art/control/art-control.sqlite3");
-    fs::create_dir_all(ctrl_db.parent().unwrap()).unwrap();
+    let ctrl_db = kv_dir.join("art-control.sqlite3");
     let c = Connection::open(&ctrl_db).unwrap();
     c.execute_batch(
         "CREATE TABLE edition_projections (edition_id TEXT PRIMARY KEY, knowledge_key TEXT NOT NULL, edition_number INTEGER NOT NULL, title TEXT NOT NULL, markdown_path TEXT NOT NULL, manifest_path TEXT NOT NULL, markdown_sha256 TEXT NOT NULL, manifest_sha256 TEXT NOT NULL, published_at TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, current INTEGER NOT NULL DEFAULT 1);",
     )
     .unwrap();
     c.execute(
-        "INSERT INTO edition_projections VALUES ('arke_1','shared-guide',1,'Shared Guide',?1,?2,'s1','m1','2026-12-01T00:00:00Z',0,1)",
-        params![md_path.to_str().unwrap(), mf_path.to_str().unwrap()],
+        "INSERT INTO edition_projections VALUES ('arke_1','shared-guide',1,'Shared Guide','editions/shared-guide/0001.md','editions/shared-guide/0001.json','s1','m1','2026-12-01T00:00:00Z',0,1)",
+        [],
     )
     .unwrap();
     c.execute(
-        "INSERT INTO edition_projections VALUES ('arke_2','revoked-guide',1,'Revoked Guide',?1,?2,'s2','m2','2026-12-01T00:00:00Z',1,1)",
-        params![md_path.to_str().unwrap(), mf_path.to_str().unwrap()],
+        "INSERT INTO edition_projections VALUES ('arke_2','revoked-guide',1,'Revoked Guide','editions/shared-guide/0001.md','editions/shared-guide/0001.json','s2','m2','2026-12-01T00:00:00Z',1,1)",
+        [],
     )
     .unwrap();
     drop(c);
@@ -506,7 +506,7 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
         "data/art/agents/codex-secondary/art.sqlite3",
         "data/art/agents/dsh-secondary/art.sqlite3",
         "data/art/agents/financial-pa/art.sqlite3",
-        "data/art/control/art-control.sqlite3",
+        "data/art/knowledge-vault/art-control.sqlite3",
     ] {
         let conn = Connection::open(home.join(rel)).unwrap();
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");

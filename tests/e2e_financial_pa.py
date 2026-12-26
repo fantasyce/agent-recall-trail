@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-FIN_PA_SRC = "/Users/fanhcy/Documents/projects/financial-pa/src"
+FIN_PA_SRC = os.environ.get("FINANCIAL_PA_SRC", str(Path.home() / "Documents/projects/financial-pa/src"))
 if FIN_PA_SRC not in sys.path:
     sys.path.insert(0, FIN_PA_SRC)
 

@@ -1,27 +1,27 @@
 {
   "name": "agent-recall-trail",
-  "version": "0.4.0",
-  "description": "Private Agent memory and autonomous/governed shared knowledge for Codex",
+  "version": "2.0.0",
+  "description": "Space-First unified local brain for Antigravity, Codex, and DSH (ART v2.0)",
   "author": {
     "name": "Agent Recall Trail contributors",
     "url": "https://github.com/fantasyce"
   },
-  "homepage": "https://fantasyce.github.io/agent-recall-trail/",
+  "homepage": "https://github.com/fantasyce/agent-recall-trail",
   "repository": "https://github.com/fantasyce/agent-recall-trail",
   "license": "Apache-2.0",
-  "keywords": ["agent-memory", "knowledge-base", "mcp", "codex"],
+  "keywords": ["agent-memory", "knowledge-base", "mcp", "codex", "playbook", "wiki"],
   "skills": "./skills/",
   "interface": {
     "displayName": "Agent Recall Trail",
-    "shortDescription": "Private Agent memory plus reviewed shared knowledge.",
-    "longDescription": "Recall one Agent's private experience and governed Knowledge Editions through a local stdio MCP server. A default-off machine-wide switch covers both proactive Agent memory and Hook-triggered memory with shared value guidance and budget. Explicit requests use a sanitized request basis. Human governance uses ART's local page; shared knowledge remains separately governed.",
+    "shortDescription": "Unified Space-First local brain across coding agents.",
+    "longDescription": "Share one project-scoped local SQLite brain (memories, ACE playbook bullets, and docs with an atomic read-only Wiki mirror) across Antigravity, Codex, and DSH over stdio MCP, with zero-Jieba SessionStart prefetch and incremental loopback/HTTPS hybrid vector recall.",
     "developerName": "Agent Recall Trail contributors",
     "category": "Developer Tools",
     "capabilities": ["Local", "Read", "Write"],
-    "websiteURL": "https://fantasyce.github.io/agent-recall-trail/",
+    "websiteURL": "https://github.com/fantasyce/agent-recall-trail",
     "defaultPrompt": [
-      "Recall relevant private experience and reviewed knowledge for this task.",
-      "Save this bounded, sourced conclusion to my private Recall Trail."
+      "Recall brief project context and playbook rules from ART for this repository.",
+      "Save this durable conclusion or playbook rule into our shared ART personal space."
     ],
     "brandColor": "#2F6B5F"
   },
