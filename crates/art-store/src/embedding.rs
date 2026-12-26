@@ -282,7 +282,9 @@ impl EmbeddingProvider for OpenAiCompatibleEmbeddingProvider {
             .read_to_end(&mut buf)
             .map_err(|_| ArtError::Internal("failed to read embedding response".into()))?;
         if buf.len() as u64 > MAX_RESPONSE_BYTES {
-            return Err(ArtError::Internal("embedding response exceeds 16 MiB".into()));
+            return Err(ArtError::Internal(
+                "embedding response exceeds 16 MiB".into(),
+            ));
         }
 
         let mut parsed: EmbeddingResponse = serde_json::from_slice(&buf)
@@ -317,19 +319,25 @@ impl EmbeddingProvider for OpenAiCompatibleEmbeddingProvider {
 /// L2-normalize a finite float vector in pure safe Rust.
 pub fn normalize_l2(vec: &[f32]) -> ArtResult<Vec<f32>> {
     if vec.is_empty() {
-        return Err(ArtError::InvalidInput("cannot normalize empty vector".into()));
+        return Err(ArtError::InvalidInput(
+            "cannot normalize empty vector".into(),
+        ));
     }
     let mut sum_sq = 0.0f64;
     for &v in vec {
         if !v.is_finite() {
-            return Err(ArtError::InvalidInput("embedding contains NaN or Inf".into()));
+            return Err(ArtError::InvalidInput(
+                "embedding contains NaN or Inf".into(),
+            ));
         }
         let d = f64::from(v);
         sum_sq += d * d;
     }
     let norm = sum_sq.sqrt();
     if norm <= f64::EPSILON {
-        return Err(ArtError::InvalidInput("embedding vector has zero norm".into()));
+        return Err(ArtError::InvalidInput(
+            "embedding vector has zero norm".into(),
+        ));
     }
     #[allow(clippy::cast_possible_truncation)]
     Ok(vec.iter().map(|&v| (f64::from(v) / norm) as f32).collect())

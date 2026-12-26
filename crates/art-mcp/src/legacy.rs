@@ -440,7 +440,9 @@ impl ArtLegacyMcpServer {
                 idempotency_key: input.idempotency_key,
             })
             .map_err(tool_error)?;
-        json_ok(serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?)
+        json_ok(
+            serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?,
+        )
     }
 
     #[tool(
@@ -469,6 +471,8 @@ impl ArtLegacyMcpServer {
                 add_relations,
             })
             .map_err(tool_error)?;
-        json_ok(serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?)
+        json_ok(
+            serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?,
+        )
     }
 }

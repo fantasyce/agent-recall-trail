@@ -4,7 +4,10 @@ use std::{
     io::{Read, Write},
     net::TcpListener,
     path::Path,
-    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -26,21 +29,149 @@ const DIMS: usize = 16;
 fn concept_vector(text: &str) -> Vec<f32> {
     let lower = text.to_lowercase();
     let concepts: &[(&[&str], usize)] = &[
-        (&["color_grade", "人像肤色", "golden portrait", "晚霞人像", "warm portrait", "highlight"], 0),
-        (&["denoise", "高感颗粒", "night photo grain", "夜间iso", "iso 3200"], 1),
-        (&["export", "网页出图", "social media jpeg", "批量导出", "srgb"], 2),
-        (&["lens", "广角畸变", "wide angle barrel", "distortion", "24mm"], 3),
-        (&["banding", "暗部拉亮", "crushed dark", "posterization", "shadow recovery"], 4),
-        (&["sqlite_wal", "数据库并发锁", "database lock order", "并发写库", "busy_timeout"], 5),
-        (&["wiki_lock", "文档镜像原子", "markdown export lock", ".wiki.lock"], 6),
-        (&["prefetch", "启动只读极速", "cold start hook", "sessionstart"], 7),
-        (&["secret_guard", "凭据私钥", "credential leak", "private key", "pkcs8"], 8),
-        (&["injection", "提示词注入", "untrusted memory fence", "prompt injection"], 9),
-        (&["worktree", "多分支工作树", "linked branch main", "commondir"], 10),
-        (&["isolation", "金融助手独立", "legacy trading vault", "financial-pa"], 11),
-        (&["idempotency", "重试防重回执", "retry dedupe ledger", "write_receipts"], 12),
-        (&["drift", "锚点文件越界", "path escape checking", "canonicalize anchor"], 13),
-        (&["incremental_vec", "增量向量哈希", "full index invalidation", "content_hash"], 14),
+        (
+            &[
+                "color_grade",
+                "人像肤色",
+                "golden portrait",
+                "晚霞人像",
+                "warm portrait",
+                "highlight",
+            ],
+            0,
+        ),
+        (
+            &[
+                "denoise",
+                "高感颗粒",
+                "night photo grain",
+                "夜间iso",
+                "iso 3200",
+            ],
+            1,
+        ),
+        (
+            &[
+                "export",
+                "网页出图",
+                "social media jpeg",
+                "批量导出",
+                "srgb",
+            ],
+            2,
+        ),
+        (
+            &[
+                "lens",
+                "广角畸变",
+                "wide angle barrel",
+                "distortion",
+                "24mm",
+            ],
+            3,
+        ),
+        (
+            &[
+                "banding",
+                "暗部拉亮",
+                "crushed dark",
+                "posterization",
+                "shadow recovery",
+            ],
+            4,
+        ),
+        (
+            &[
+                "sqlite_wal",
+                "数据库并发锁",
+                "database lock order",
+                "并发写库",
+                "busy_timeout",
+            ],
+            5,
+        ),
+        (
+            &[
+                "wiki_lock",
+                "文档镜像原子",
+                "markdown export lock",
+                ".wiki.lock",
+            ],
+            6,
+        ),
+        (
+            &[
+                "prefetch",
+                "启动只读极速",
+                "cold start hook",
+                "sessionstart",
+            ],
+            7,
+        ),
+        (
+            &[
+                "secret_guard",
+                "凭据私钥",
+                "credential leak",
+                "private key",
+                "pkcs8",
+            ],
+            8,
+        ),
+        (
+            &[
+                "injection",
+                "提示词注入",
+                "untrusted memory fence",
+                "prompt injection",
+            ],
+            9,
+        ),
+        (
+            &[
+                "worktree",
+                "多分支工作树",
+                "linked branch main",
+                "commondir",
+            ],
+            10,
+        ),
+        (
+            &[
+                "isolation",
+                "金融助手独立",
+                "legacy trading vault",
+                "financial-pa",
+            ],
+            11,
+        ),
+        (
+            &[
+                "idempotency",
+                "重试防重回执",
+                "retry dedupe log",
+                "write_receipts",
+            ],
+            12,
+        ),
+        (
+            &[
+                "drift",
+                "锚点文件越界",
+                "path escape checking",
+                "canonicalize anchor",
+            ],
+            13,
+        ),
+        (
+            &[
+                "incremental_vec",
+                "增量向量哈希",
+                "full index invalidation",
+                "content_hash",
+            ],
+            14,
+        ),
     ];
 
     let mut vec = vec![0.0f32; DIMS];
@@ -111,7 +242,9 @@ fn read_http_request(stream: &mut impl Read) -> String {
                     header_end = Some(pos + 4);
                     let headers = String::from_utf8_lossy(&buf[..pos]);
                     for line in headers.lines() {
-                        if let Some(rest) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        if let Some(rest) =
+                            line.to_ascii_lowercase().strip_prefix("content-length:")
+                        {
                             content_len = rest.trim().parse().unwrap_or(0);
                         }
                     }
@@ -272,7 +405,8 @@ fn https_endpoint_works_with_self_signed_ca_and_token_file() {
 
 #[test]
 fn bilingual_benchmark_lift_cosine_floor_incremental_non_invalidation_and_fallback() {
-    let fixture: Value = serde_json::from_str(include_str!("fixtures/bilingual_benchmark.json")).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/bilingual_benchmark.json")).unwrap();
     let (url, stop, server_handle) = spawn_loopback_http_server();
 
     let tmp = tempfile::tempdir().unwrap();

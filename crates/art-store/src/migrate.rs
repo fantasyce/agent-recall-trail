@@ -19,8 +19,8 @@ use std::{
 };
 
 use art_core::{
-    ArtError, ArtPaths, ArtResult, SpaceId, ensure_private_dir, normalize_project_slug,
-    models::sha256_hex,
+    ArtError, ArtPaths, ArtResult, SpaceId, ensure_private_dir, models::sha256_hex,
+    normalize_project_slug,
 };
 use chrono::Utc;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, backup::Backup, params};
@@ -161,12 +161,8 @@ pub fn migrate_v2(opts: &MigrateOptions) -> ArtResult<MigrationReport> {
     }
 
     if control_db.is_file() {
-        let ed_count = migrate_knowledge_editions(
-            &opts.from_home,
-            &control_db,
-            &target_paths,
-            opts.dry_run,
-        )?;
+        let ed_count =
+            migrate_knowledge_editions(&opts.from_home, &control_db, &target_paths, opts.dry_run)?;
         report.knowledge_editions_migrated = ed_count;
         if ed_count > 0 && !opts.dry_run {
             let personal = SpaceId::parse("personal")?;
@@ -198,8 +194,11 @@ pub fn migrate_v2(opts: &MigrateOptions) -> ArtResult<MigrationReport> {
             "default_space": "personal",
             "project_aliases": {}
         });
-        fs::write(&cfg_file, serde_json::to_vec_pretty(&cfg).unwrap_or_default())
-            .map_err(|e| ArtError::Io(e.to_string()))?;
+        fs::write(
+            &cfg_file,
+            serde_json::to_vec_pretty(&cfg).unwrap_or_default(),
+        )
+        .map_err(|e| ArtError::Io(e.to_string()))?;
         // Preserve existing embedding.json if migrating to a separate directory.
         let src_emb = opts.from_home.join("config/art/embedding.json");
         let dst_emb = target_paths.embedding_config();
@@ -353,9 +352,10 @@ fn map_agent_destination(agent_id: &str) -> (String, String) {
 
 /// Fail-closed check: opens with `busy_timeout=0` and tries `BEGIN EXCLUSIVE`.
 fn ensure_no_active_lock(db_path: &Path) -> ArtResult<()> {
-    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let conn =
+        Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(map_db)?;
+    conn.execute_batch("PRAGMA busy_timeout=0;")
         .map_err(map_db)?;
-    conn.execute_batch("PRAGMA busy_timeout=0;").map_err(map_db)?;
     if let Err(err) = conn.execute_batch("BEGIN EXCLUSIVE; ROLLBACK;") {
         let mapped = map_db(err);
         if mapped == ArtError::DbBusy {
@@ -460,8 +460,8 @@ fn create_snapshot_backup(
 }
 
 fn online_backup_sqlite(src_path: &Path, dst_path: &Path) -> ArtResult<()> {
-    let src = Connection::open_with_flags(src_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(map_db)?;
+    let src =
+        Connection::open_with_flags(src_path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(map_db)?;
     let _ = src.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     let mut dst = Connection::open(dst_path).map_err(map_db)?;
     {
@@ -517,8 +517,8 @@ fn migrate_single_vault(
     dry_run: bool,
     hash_mismatches: &mut usize,
 ) -> ArtResult<VaultAccounting> {
-    let src = Connection::open_with_flags(src_db, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(map_db)?;
+    let src =
+        Connection::open_with_flags(src_db, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(map_db)?;
 
     let mut acct = VaultAccounting {
         agent_id: agent_id.to_owned(),
@@ -574,34 +574,39 @@ fn migrate_single_vault(
     };
     acct.memories = mem_rows.len();
 
-    let rev_rows: Vec<(String, u32, String, String, String, String, String)> =
-        if table_exists(&src, "memory_revisions") {
-            let mut stmt = src
+    let rev_rows: Vec<(String, u32, String, String, String, String, String)> = if table_exists(
+        &src,
+        "memory_revisions",
+    ) {
+        let mut stmt = src
                 .prepare(
                     "SELECT memory_id, revision, canonical_json, content_hash, changed_by, change_reason, changed_at
                      FROM memory_revisions",
                 )
                 .map_err(map_db)?;
-            stmt.query_map([], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                ))
-            })
-            .map_err(map_db)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(map_db)?
-        } else {
-            Vec::new()
-        };
+        stmt.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .map_err(map_db)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_db)?
+    } else {
+        Vec::new()
+    };
     acct.revisions = rev_rows.len();
 
-    let relation_rows: Vec<(String, String, String, String)> = if table_exists(&src, "memory_relations") {
+    let relation_rows: Vec<(String, String, String, String)> = if table_exists(
+        &src,
+        "memory_relations",
+    ) {
         let mut stmt = src
             .prepare("SELECT from_memory_id, relation_type, to_memory_id, created_at FROM memory_relations")
             .map_err(map_db)?;
@@ -707,10 +712,7 @@ fn migrate_single_vault(
             let project = normalize_project_slug(&m.scope_key);
             let scope_json = json!({ "type": m.scope_type, "key": m.scope_key }).to_string();
             let payload_json = extract_payload_json(&m.artifact_json);
-            let anchors = anchors_by_mem
-                .get(&m.id)
-                .cloned()
-                .unwrap_or_default();
+            let anchors = anchors_by_mem.get(&m.id).cloned().unwrap_or_default();
             let anchors_json = serde_json::to_string(&anchors).unwrap_or_else(|_| "[]".into());
             tx.execute(
                 "INSERT OR IGNORE INTO memories(id, space_id, project, kind, title, summary, payload_json, scope_json,
@@ -802,7 +804,11 @@ fn migrate_single_vault(
         }
 
         for (rid, idem, phash, mem_id, rej, recv_at) in &cap_receipts {
-            let disp = if rej.is_some() { "rejected" } else { "activated" };
+            let disp = if rej.is_some() {
+                "rejected"
+            } else {
+                "activated"
+            };
             tx.execute(
                 "INSERT OR IGNORE INTO write_receipts(space_id, writer_client, idempotency_key, operation, target_ref, payload_hash, receipt_id, disposition, reason, created_at)
                  VALUES (?1,?2,?3,'capture',?4,?5,?6,?7,?8,?9)",
@@ -1078,11 +1084,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> ArtResult<()> {
     Ok(())
 }
 
-fn record_checksums(
-    base: &Path,
-    dir: &Path,
-    out: &mut BTreeMap<String, String>,
-) -> ArtResult<()> {
+fn record_checksums(base: &Path, dir: &Path, out: &mut BTreeMap<String, String>) -> ArtResult<()> {
     for entry in fs::read_dir(dir).map_err(|e| ArtError::Io(e.to_string()))? {
         let entry = entry.map_err(|e| ArtError::Io(e.to_string()))?;
         let p = entry.path();

@@ -10,9 +10,9 @@ pub use identity::{ArtPaths, ClientKind, DocKey, ProjectSlug, SpaceId, normalize
 pub use models::{
     AnchorKind, DecisionPayload, Document, EpisodePayload, FeedbackSignal, LegacyFeedbackSignal,
     MemoryArtifact, MemoryPayload, MemoryRevision, MemoryScope, MemoryStatus, PlaybookBullet,
-    PlaybookCategory, PlaybookStatus, ProcedurePayload, RelationType, SemanticPayload,
-    Sensitivity, SourceAnchor, canonical_json_hash, estimate_tokens, extract_entities,
-    normalize_entities, parse_kind_alias,
+    PlaybookCategory, PlaybookStatus, ProcedurePayload, RelationType, SemanticPayload, Sensitivity,
+    SourceAnchor, canonical_json_hash, estimate_tokens, extract_entities, normalize_entities,
+    parse_kind_alias,
 };
 pub use safety::{
     check_content_safety, check_json_safety, detect_unsafe_text, ensure_private_dir,

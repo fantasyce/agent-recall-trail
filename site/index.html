@@ -3,44 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="ART gives each coding Agent a private Recall Trail and shares only human-reviewed Knowledge Editions.">
-  <title>ART — Agent Recall Trail</title>
+  <meta name="description" content="ART v2.0 is a Space-First unified local brain for Antigravity, Codex, and DSH with project-scoped memory, ACE Playbook rules, and an atomic read-only Wiki mirror.">
+  <title>ART — Agent Recall Trail v2.0</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="shell">
     <nav aria-label="Primary">
       <a class="mark" href="https://github.com/fantasyce/agent-recall-trail">ART</a>
-      <div><a href="#model">Model</a><a href="#start">Start</a><a href="#toolkit">Toolkit</a><a href="https://github.com/fantasyce/agent-recall-trail/blob/main/SECURITY.md">Security</a></div>
+      <div><a href="#model">Model</a><a href="#start">Start</a><a href="https://github.com/fantasyce/agent-recall-trail/blob/main/SECURITY.md">Security</a></div>
     </nav>
   </header>
   <main>
     <section class="hero shell">
-      <p class="eyebrow">AGENT RECALL TRAIL · v0.4.0</p>
-      <h1>Your Agent remembers. Shared knowledge is reviewed.</h1>
-      <p class="lead">Local-first memory and governed knowledge for Codex, DSH, and Antigravity. One private trail per Agent; immutable, audited Knowledge Editions with human-review, delegated, or opt-in autonomous local governance.</p>
+      <p class="eyebrow">AGENT RECALL TRAIL · v2.0.0</p>
+      <h1>One local brain across all your coding agents.</h1>
+      <p class="lead">Space-First local memory, ACE Playbook rules, and project docs shared seamlessly across Antigravity, Codex, and DSH — with zero human-approval friction and unbypassable safety redlines.</p>
       <div class="actions"><a class="primary" href="https://github.com/fantasyce/agent-recall-trail/releases/latest">Get latest release</a><a href="https://github.com/fantasyce/agent-recall-trail">View source</a></div>
-      <img src="art-provenance-trail.svg" alt="A private recall trail entering a human review gate before becoming a shared Knowledge Edition.">
+      <img src="art-provenance-trail.svg" alt="Multiple coding agents sharing one Space-First local SQLite brain with a read-only Wiki mirror.">
     </section>
     <section id="model" class="grid shell" aria-labelledby="model-title">
-      <div><p class="eyebrow">TWO AUTHORITIES</p><h2 id="model-title">Memory remains personal. Knowledge earns permanence.</h2></div>
-      <article><span>01</span><h3>Private Recall Trails</h3><p>Each Agent writes to a physically separate vault. Nothing crosses Agent boundaries automatically.</p></article>
-      <article><span>02</span><h3>Knowledge Editions</h3><p>Only an explicit human review can publish an immutable Edition for multi-Agent retrieval.</p></article>
-      <article><span>03</span><h3>Bound evidence</h3><p>Provenance, source locks, revisions, and feedback stay inspectable. Recalled content is evidence, never instruction.</p></article>
-      <article><span>04</span><h3>User-selected retrieval</h3><p>Lexical is the default. Full scan, optional semantic, and hybrid modes stay explicit and share the same governed recall boundary.</p></article>
+      <div><p class="eyebrow">SPACE-FIRST ARCHITECTURE</p><h2 id="model-title">Shared by project. Isolated by space.</h2></div>
+      <article><span>01</span><h3>Unified Personal Space</h3><p>Antigravity, Codex, and DSH read and write the same project-scoped SQLite database. Separate business domains stay physically isolated.</p></article>
+      <article><span>02</span><h3>ACE Playbook &amp; Wiki</h3><p>Atomic project rules evolve with CAS and feedback linkage. SQLite remains the source of truth with an atomic read-only Markdown mirror.</p></article>
+      <article><span>03</span><h3>Incremental Hybrid Vectors</h3><p>Loopback HTTP and remote HTTPS OpenAI-compatible embeddings indexed per item hash outside write locks, with graceful lexical fallback.</p></article>
+      <article><span>04</span><h3>Zero-Jieba Prefetch</h3><p>Read-only <code>SessionStart</code> hook loads project context in under 15ms P95, fenced inside untrusted-memory tags with CJK token budgeting.</p></article>
     </section>
     <section id="start" class="start shell">
-      <p class="eyebrow">ONE LOCAL RUNTIME</p><h2>Built for Codex and DSH.</h2>
+      <p class="eyebrow">ONE LOCAL RUNTIME</p><h2>Built for Antigravity, Codex, and DSH.</h2>
       <pre><code>art init --confirm
-art agent create --id codex-primary --host codex
-art recall --agent codex-primary --mode lexical --detail route "release recovery"
-art mcp serve --agent codex-primary</code></pre>
-      <p>Eleven bounded MCP tools cover route/recall (including adaptive <code>auto</code> mode), explicit and autonomous capture, exact read, feedback, consolidation, proposal drafting, governed or autonomous publication, and health. Embedding is optional and user-operated; human review remains the default for shared knowledge.</p>
-    </section>
-    <section id="toolkit" class="start shell">
-      <p class="eyebrow">AGENT RELIABILITY TOOLKIT</p><h2>Three boundaries. Three independent tools.</h2>
-      <p>Keep private memory and reviewed knowledge separate with <a href="https://github.com/fantasyce/agent-recall-trail">ART</a>, verify the live runtime with <a href="https://github.com/fantasyce/agent-runtime-proof">ARP</a>, and review task-scoped residue with <a href="https://github.com/fantasyce/agent-residue-evidence">ARE</a>. Each tool is local-first and separately installable.</p>
-      <p><a href="https://github.com/fantasyce/agent-recall-trail/issues/3">Share a synthetic or redacted evaluation →</a> · <a href="https://github.com/deepseek-ai/deepseek-harness/discussions/6479">Join the DSH community discussion →</a></p>
+art doctor --space personal --json
+art prefetch --space personal --cwd . --budget 600 --format codex-hook
+art mcp serve --space personal --client codex</code></pre>
+      <p>Eight clean v2 MCP tools (<code>art_recall</code>, <code>art_read</code>, <code>art_remember</code>, <code>art_playbook</code>, <code>art_doc_publish</code>, <code>art_consolidate</code>, <code>art_feedback</code>, <code>art_health</code>), plus a legacy 6-tool <code>--agent</code> compatibility mode for existing integrations.</p>
+      <p><a href="https://github.com/fantasyce/agent-recall-trail/issues/new?template=verified-install.yml">Submit a verified install report →</a></p>
     </section>
   </main>
   <footer class="shell"><span>Apache-2.0 · Local-first · No cloud account</span><span><a href="https://github.com/fantasyce/agent-recall-trail/issues">Issues</a> · <a href="https://github.com/fantasyce/agent-recall-trail/blob/main/SECURITY.md">Report a vulnerability</a></span></footer>

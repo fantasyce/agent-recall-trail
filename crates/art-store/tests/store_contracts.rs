@@ -1,10 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    fs,
-    process::Command,
-    sync::Arc,
-    thread,
-};
+use std::{collections::BTreeMap, fs, process::Command, sync::Arc, thread};
 
 use art_core::{
     ArtError, ArtPaths, ClientKind, FeedbackSignal, MemoryPayload, MemoryScope, PlaybookCategory,
@@ -322,7 +316,14 @@ fn git_worktree_resolves_to_main_repo_slug() {
     let wt_dir = tmp.path().join("wt-hotfix-123");
     fs::create_dir_all(&main_repo).unwrap();
 
-    assert!(Command::new("git").arg("init").current_dir(&main_repo).status().unwrap().success());
+    assert!(
+        Command::new("git")
+            .arg("init")
+            .current_dir(&main_repo)
+            .status()
+            .unwrap()
+            .success()
+    );
     Command::new("git")
         .args(["config", "user.email", "test@example.com"])
         .current_dir(&main_repo)
@@ -334,7 +335,11 @@ fn git_worktree_resolves_to_main_repo_slug() {
         .status()
         .unwrap();
     fs::write(main_repo.join("README.md"), "init").unwrap();
-    Command::new("git").args(["add", "."]).current_dir(&main_repo).status().unwrap();
+    Command::new("git")
+        .args(["add", "."])
+        .current_dir(&main_repo)
+        .status()
+        .unwrap();
     Command::new("git")
         .args(["commit", "-m", "init"])
         .current_dir(&main_repo)

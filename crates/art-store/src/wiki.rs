@@ -188,16 +188,14 @@ fn atomic_write(target: &Path, bytes: &[u8]) -> ArtResult<()> {
         .ok_or_else(|| ArtError::Internal("missing parent dir for wiki file".into()))?;
     let tmp_name = format!(
         ".{}.tmp-{}",
-        target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("art"),
+        target.file_name().and_then(|n| n.to_str()).unwrap_or("art"),
         ulid::Ulid::new()
     );
     let tmp_path = parent.join(tmp_name);
     {
         let mut f = File::create(&tmp_path).map_err(|e| ArtError::Io(e.to_string()))?;
-        f.write_all(bytes).map_err(|e| ArtError::Io(e.to_string()))?;
+        f.write_all(bytes)
+            .map_err(|e| ArtError::Io(e.to_string()))?;
         f.sync_all().map_err(|e| ArtError::Io(e.to_string()))?;
     }
     #[cfg(unix)]
@@ -219,9 +217,7 @@ fn prune_orphans(dir: &Path, expected: &BTreeSet<PathBuf>) -> ArtResult<()> {
         if path.is_dir() {
             prune_orphans(&path, expected)?;
             // Remove empty directories.
-            if fs::read_dir(&path)
-                .is_ok_and(|mut it| it.next().is_none())
-            {
+            if fs::read_dir(&path).is_ok_and(|mut it| it.next().is_none()) {
                 let _ = fs::remove_dir(&path);
             }
         } else if path.extension().and_then(|e| e.to_str()) == Some("md")

@@ -222,7 +222,10 @@ impl ArtV2McpServer {
                 aliases: self.store.aliases(),
             })
             .map_err(tool_error)?;
-        json_ok(serde_json::to_value(resp).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?)
+        json_ok(
+            serde_json::to_value(resp)
+                .map_err(|e| tool_error(ArtError::Internal(e.to_string())))?,
+        )
     }
 
     #[tool(
@@ -238,7 +241,9 @@ impl ArtV2McpServer {
             .store
             .read_subject(&input.subject_ref, input.include_anchors)
             .map_err(tool_error)?;
-        json_ok(serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?)
+        json_ok(
+            serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?,
+        )
     }
 
     #[tool(
@@ -272,7 +277,9 @@ impl ArtV2McpServer {
                 reason: input.reason,
             })
             .map_err(tool_error)?;
-        json_ok(serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?)
+        json_ok(
+            serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?,
+        )
     }
 
     #[tool(
@@ -305,7 +312,9 @@ impl ArtV2McpServer {
                 idempotency_key: input.idempotency_key,
             })
             .map_err(tool_error)?;
-        json_ok(serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?)
+        json_ok(
+            serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?,
+        )
     }
 
     #[tool(
@@ -331,7 +340,9 @@ impl ArtV2McpServer {
                 idempotency_key: input.idempotency_key,
             })
             .map_err(tool_error)?;
-        json_ok(serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?)
+        json_ok(
+            serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?,
+        )
     }
 
     #[tool(
@@ -351,7 +362,9 @@ impl ArtV2McpServer {
                 add_relations: Vec::new(),
             })
             .map_err(tool_error)?;
-        json_ok(serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?)
+        json_ok(
+            serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?,
+        )
     }
 
     #[tool(
@@ -373,7 +386,9 @@ impl ArtV2McpServer {
                 idempotency_key: input.idempotency_key,
             })
             .map_err(tool_error)?;
-        json_ok(serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?)
+        json_ok(
+            serde_json::to_value(res).map_err(|e| tool_error(ArtError::Internal(e.to_string())))?,
+        )
     }
 
     #[tool(

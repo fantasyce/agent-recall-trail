@@ -9,7 +9,7 @@ for path in site/index.html site/styles.css site/art-provenance-trail.svg site/4
 done
 [[ "$(grep -Eoc '<h1([ >])' "$index")" -eq 1 ]]
 for landmark in header main footer nav; do grep -Eq "<$landmark([ >])" "$index"; done
-for phrase in 'Your Agent remembers. Shared knowledge is reviewed.' 'Private Recall Trails' 'Knowledge Editions' 'Codex' 'DSH' 'releases/latest' 'SECURITY.md'; do
+for phrase in 'Space-First' 'Antigravity' 'Codex' 'DSH' 'releases/latest' 'SECURITY.md'; do
   grep -Fq "$phrase" "$index" || { echo "missing site phrase: $phrase" >&2; exit 1; }
 done
 grep -Fq '<title' "$repo_dir/site/art-provenance-trail.svg"

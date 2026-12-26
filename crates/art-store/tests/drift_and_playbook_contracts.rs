@@ -69,7 +69,9 @@ fn playbook_twenty_mixed_deltas_and_exact_wiki_reconciliation() {
                 project: "picture-assistant".into(),
                 bullet_id: Some(bid.clone()),
                 category: Some(PlaybookCategory::Taste),
-                content: Some(format!("Refined taste rule #{idx}: protect warm highlights")),
+                content: Some(format!(
+                    "Refined taste rule #{idx}: protect warm highlights"
+                )),
                 anchors: Vec::new(),
                 expected_revision: Some(1),
                 writer_client: cx.clone(),
@@ -119,7 +121,10 @@ fn playbook_twenty_mixed_deltas_and_exact_wiki_reconciliation() {
             .unwrap();
     }
     assert_eq!(
-        store.read_subject(&format!("bullet:{}", ids[2]), false).unwrap().data["status"],
+        store
+            .read_subject(&format!("bullet:{}", ids[2]), false)
+            .unwrap()
+            .data["status"],
         "deprecated"
     );
 

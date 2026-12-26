@@ -100,7 +100,9 @@ fn prefetch_filters_prompt_injection_and_unsafe_feedback_and_enforces_cjk_budget
                 project: "picture-assistant".into(),
                 bullet_id: None,
                 category: Some(PlaybookCategory::Workflow),
-                content: Some(format!("工作流条目编号{i}：导出样张前检查色域配置文件与锐化强度参数是否合理")),
+                content: Some(format!(
+                    "工作流条目编号{i}：导出样张前检查色域配置文件与锐化强度参数是否合理"
+                )),
                 anchors: Vec::new(),
                 expected_revision: None,
                 writer_client: ag.clone(),
@@ -167,12 +169,35 @@ fn batched_git_object_check_reports_clean_and_missing() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
-    assert!(Command::new("git").arg("init").current_dir(&repo).status().unwrap().success());
-    Command::new("git").args(["config", "user.email", "t@e.com"]).current_dir(&repo).status().unwrap();
-    Command::new("git").args(["config", "user.name", "T"]).current_dir(&repo).status().unwrap();
+    assert!(
+        Command::new("git")
+            .arg("init")
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    Command::new("git")
+        .args(["config", "user.email", "t@e.com"])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    Command::new("git")
+        .args(["config", "user.name", "T"])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
     fs::write(repo.join("a.txt"), "hello").unwrap();
-    Command::new("git").args(["add", "."]).current_dir(&repo).status().unwrap();
-    Command::new("git").args(["commit", "-m", "c"]).current_dir(&repo).status().unwrap();
+    Command::new("git")
+        .args(["add", "."])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    Command::new("git")
+        .args(["commit", "-m", "c"])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
 
     let sha = String::from_utf8(
         Command::new("git")

@@ -38,6 +38,11 @@ art migrate-v2 --from ~/.across --binary ~/.local/bin/art --confirm
 art migrate-v2 --rollback ~/.across/backups/v0.4.0-<timestamp> --to ~/.across --binary ~/.local/bin/art --confirm
 ```
 
+## Community & Feedback
+
+- Submit a [verified install report](https://github.com/fantasyce/agent-recall-trail/issues/new?template=verified-install.yml) (no credentials, private knowledge, or full transcripts).
+- Report issues or suggestions on [GitHub Issues](https://github.com/fantasyce/agent-recall-trail/issues).
+
 ## License
 
 Apache-2.0

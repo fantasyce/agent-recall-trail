@@ -45,7 +45,7 @@ fi
 rm -f "$art_home/bin/art"
 
 if [[ "$purge" == true ]]; then
-  rm -rf "$art_home/config/art" "$art_home/data/art" "$art_home/logs/art"
+  rm -rf "$art_home/config/art" "$art_home/spaces" "$art_home/data/art" "$art_home/logs/art" "$art_home/backups"
 fi
 
 echo 'ART executable uninstalled'

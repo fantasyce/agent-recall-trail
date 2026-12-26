@@ -46,7 +46,7 @@
     { "q": "金融助手独立空间隔离", "project": "art", "expected": "m12", "concept": "isolation" },
     { "q": "separate legacy trading vault", "project": "art", "expected": "m12", "concept": "isolation" },
     { "q": "重试防重回执记录表", "project": "art", "expected": "m13", "concept": "idempotency" },
-    { "q": "safe retry dedupe ledger", "project": "art", "expected": "m13", "concept": "idempotency" },
+    { "q": "safe retry dedupe log", "project": "art", "expected": "m13", "concept": "idempotency" },
     { "q": "锚点文件越界符号链接防护", "project": "art", "expected": "m14", "concept": "drift" },
     { "q": "prevent path escape checking file hash", "project": "art", "expected": "m14", "concept": "drift" },
     { "q": "增量向量哈希不整库失效", "project": "art", "expected": "m15", "concept": "incremental_vec" },

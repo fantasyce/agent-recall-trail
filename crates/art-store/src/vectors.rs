@@ -57,7 +57,8 @@ pub fn sync_single_item(
         return Ok(());
     };
     let blob = encode_f32_le(&vec);
-    let dims = i64::try_from(vec.len()).map_err(|_| ArtError::InvalidInput("vector dims overflow".into()))?;
+    let dims = i64::try_from(vec.len())
+        .map_err(|_| ArtError::InvalidInput("vector dims overflow".into()))?;
 
     let mut guard = conn
         .lock()
@@ -100,7 +101,11 @@ pub fn reindex_vectors(
     let mut to_embed = Vec::new();
     let mut skipped_fresh = 0usize;
     for item in items {
-        if existing_hashes.contains(&(item.kind.to_owned(), item.id.clone(), item.content_hash.clone())) {
+        if existing_hashes.contains(&(
+            item.kind.to_owned(),
+            item.id.clone(),
+            item.content_hash.clone(),
+        )) {
             skipped_fresh += 1;
         } else {
             to_embed.push(item);
@@ -122,7 +127,8 @@ pub fn reindex_vectors(
         with_write_tx(&mut guard, |tx| {
             for (item, vec) in chunk.iter().zip(vecs.iter()) {
                 let blob = encode_f32_le(vec);
-                let dims = i64::try_from(vec.len()).map_err(|_| ArtError::InvalidInput("vector dims overflow".into()))?;
+                let dims = i64::try_from(vec.len())
+                    .map_err(|_| ArtError::InvalidInput("vector dims overflow".into()))?;
                 tx.execute(
                     "INSERT INTO vectors(item_kind, item_id, provider_fingerprint, content_hash, dimensions, embedding_blob)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -163,13 +169,25 @@ pub fn vector_status(conn: &Connection, provider: Option<&dyn EmbeddingProvider>
     };
     let fp = provider.fingerprint();
     let active_total: i64 = (conn
-        .query_row("SELECT COUNT(*) FROM memories WHERE status='active'", [], |r| r.get::<_, i64>(0))
+        .query_row(
+            "SELECT COUNT(*) FROM memories WHERE status='active'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
         .unwrap_or(0))
         + (conn
-            .query_row("SELECT COUNT(*) FROM playbook_bullets WHERE status='active'", [], |r| r.get::<_, i64>(0))
+            .query_row(
+                "SELECT COUNT(*) FROM playbook_bullets WHERE status='active'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
             .unwrap_or(0))
         + (conn
-            .query_row("SELECT COUNT(*) FROM documents WHERE status='active'", [], |r| r.get::<_, i64>(0))
+            .query_row(
+                "SELECT COUNT(*) FROM documents WHERE status='active'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
             .unwrap_or(0));
     if active_total == 0 {
         return "ready".into();
@@ -188,7 +206,10 @@ pub fn vector_status(conn: &Connection, provider: Option<&dyn EmbeddingProvider>
     }
 }
 
-fn load_active_items(conn: &Connection, project_filter: Option<&str>) -> ArtResult<Vec<IndexableItem>> {
+fn load_active_items(
+    conn: &Connection,
+    project_filter: Option<&str>,
+) -> ArtResult<Vec<IndexableItem>> {
     let mut items = Vec::new();
     let match_proj = |p: &str| project_filter.is_none_or(|f| f == p);
 
@@ -272,7 +293,10 @@ fn load_active_items(conn: &Connection, project_filter: Option<&str>) -> ArtResu
         for row in rows {
             let (id, proj, title, app, md, hash) = row.map_err(map_db)?;
             if match_proj(&proj) {
-                let text: String = format!("{title}\n{app}\n{md}").chars().take(4_000).collect();
+                let text: String = format!("{title}\n{app}\n{md}")
+                    .chars()
+                    .take(4_000)
+                    .collect();
                 items.push(IndexableItem {
                     kind: "doc",
                     id,
@@ -290,11 +314,16 @@ fn load_all_active_keys(conn: &Connection) -> ArtResult<HashSet<(String, String)
     let mut keys = HashSet::new();
     for (kind, sql) in [
         ("memory", "SELECT id FROM memories WHERE status='active'"),
-        ("bullet", "SELECT id FROM playbook_bullets WHERE status='active'"),
+        (
+            "bullet",
+            "SELECT id FROM playbook_bullets WHERE status='active'",
+        ),
         ("doc", "SELECT doc_key FROM documents WHERE status='active'"),
     ] {
         let mut stmt = conn.prepare(sql).map_err(map_db)?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(map_db)?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(map_db)?;
         for r in rows {
             keys.insert((kind.to_owned(), r.map_err(map_db)?));
         }
@@ -308,11 +337,17 @@ fn load_existing_vector_hashes(
 ) -> ArtResult<HashSet<(String, String, String)>> {
     let mut set = HashSet::new();
     let mut stmt = conn
-        .prepare("SELECT item_kind, item_id, content_hash FROM vectors WHERE provider_fingerprint=?1")
+        .prepare(
+            "SELECT item_kind, item_id, content_hash FROM vectors WHERE provider_fingerprint=?1",
+        )
         .map_err(map_db)?;
     let rows = stmt
         .query_map(params![fp], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })
         .map_err(map_db)?;
     for r in rows {
@@ -330,10 +365,12 @@ fn prune_orphan_vectors(
         let mut stmt = conn
             .prepare("SELECT item_kind, item_id FROM vectors WHERE provider_fingerprint=?1")
             .map_err(map_db)?;
-        stmt.query_map(params![fp], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(map_db)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(map_db)?
+        stmt.query_map(params![fp], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(map_db)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_db)?
     };
     let orphans: Vec<(String, String)> = existing
         .into_iter()

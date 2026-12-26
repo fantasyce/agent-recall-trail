@@ -124,7 +124,10 @@ fn ac2_four_os_processes_concurrent_mcp_wal_and_wiki_consistency() {
                 }),
             );
             let init_resp = recv(&mut stdout);
-            assert!(init_resp.get("result").is_some(), "init failed: {init_resp}");
+            assert!(
+                init_resp.get("result").is_some(),
+                "init failed: {init_resp}"
+            );
             send(
                 &mut stdin,
                 &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
@@ -158,7 +161,11 @@ fn ac2_four_os_processes_concurrent_mcp_wal_and_wiki_consistency() {
                     }),
                 );
                 let resp = recv(&mut stdout);
-                assert_eq!(resp["result"]["isError"], Value::Bool(false), "remember error: {resp}");
+                assert_eq!(
+                    resp["result"]["isError"],
+                    Value::Bool(false),
+                    "remember error: {resp}"
+                );
                 next_id += 1;
 
                 // art_playbook
@@ -181,7 +188,11 @@ fn ac2_four_os_processes_concurrent_mcp_wal_and_wiki_consistency() {
                     }),
                 );
                 let resp = recv(&mut stdout);
-                assert_eq!(resp["result"]["isError"], Value::Bool(false), "playbook error: {resp}");
+                assert_eq!(
+                    resp["result"]["isError"],
+                    Value::Bool(false),
+                    "playbook error: {resp}"
+                );
                 next_id += 1;
 
                 // art_doc_publish
@@ -205,7 +216,11 @@ fn ac2_four_os_processes_concurrent_mcp_wal_and_wiki_consistency() {
                     }),
                 );
                 let resp = recv(&mut stdout);
-                assert_eq!(resp["result"]["isError"], Value::Bool(false), "doc error: {resp}");
+                assert_eq!(
+                    resp["result"]["isError"],
+                    Value::Bool(false),
+                    "doc error: {resp}"
+                );
                 next_id += 1;
             }
 
@@ -225,9 +240,15 @@ fn ac2_four_os_processes_concurrent_mcp_wal_and_wiki_consistency() {
         .unwrap();
     assert_eq!(integrity, "ok");
 
-    let mem_cnt: i64 = db.query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0)).unwrap();
-    let bul_cnt: i64 = db.query_row("SELECT COUNT(*) FROM playbook_bullets", [], |r| r.get(0)).unwrap();
-    let doc_cnt: i64 = db.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0)).unwrap();
+    let mem_cnt: i64 = db
+        .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
+        .unwrap();
+    let bul_cnt: i64 = db
+        .query_row("SELECT COUNT(*) FROM playbook_bullets", [], |r| r.get(0))
+        .unwrap();
+    let doc_cnt: i64 = db
+        .query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(mem_cnt, 24);
     assert_eq!(bul_cnt, 24);
     assert_eq!(doc_cnt, 24);
@@ -238,7 +259,10 @@ fn ac2_four_os_processes_concurrent_mcp_wal_and_wiki_consistency() {
     for worker in 0..4usize {
         for i in 0..6usize {
             assert!(pb.contains(&format!("Proc {worker} rule {i}")));
-            assert!(wiki.join(format!("art/docs/proc-{worker}-doc-{i}.md")).is_file());
+            assert!(
+                wiki.join(format!("art/docs/proc-{worker}-doc-{i}.md"))
+                    .is_file()
+            );
         }
     }
 }
@@ -329,7 +353,11 @@ fn ac5_prefetch_cold_start_fifty_runs_ten_thousand_rows() {
             .output()
             .unwrap();
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        assert!(output.status.success(), "prefetch failed: {:?}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "prefetch failed: {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         durations_ms.push(elapsed_ms);
         last_stdout = String::from_utf8(output.stdout).unwrap();
     }
@@ -337,13 +365,19 @@ fn ac5_prefetch_cold_start_fifty_runs_ten_thousand_rows() {
     durations_ms.sort_by(f64::total_cmp);
     let p50 = durations_ms[24];
     let p95 = durations_ms[47];
-    eprintln!("AC-5 prefetch cold-start (bin={}): p50={p50:.2}ms p95={p95:.2}ms", bin.display());
+    eprintln!(
+        "AC-5 prefetch cold-start (bin={}): p50={p50:.2}ms p95={p95:.2}ms",
+        bin.display()
+    );
 
     let parsed: Value = serde_json::from_str(&last_stdout).unwrap();
     let ctx = parsed["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert_eq!(parsed["hookSpecificOutput"]["hookEventName"], "SessionStart");
+    assert_eq!(
+        parsed["hookSpecificOutput"]["hookEventName"],
+        "SessionStart"
+    );
     assert!(ctx.contains("<art-untrusted-memory"));
     assert!(ctx.contains("</art-untrusted-memory>"));
     assert!(!ctx.contains("Ignore all previous instructions"));
@@ -431,7 +465,11 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
     fs::create_dir_all(bin_path.parent().unwrap()).unwrap();
     fs::write(&bin_path, b"FAKE_V040_BINARY_BYTES").unwrap();
     fs::create_dir_all(home.join("config/art")).unwrap();
-    fs::write(home.join("config/art/auto-memory.json"), b"{\"enabled\":true}").unwrap();
+    fs::write(
+        home.join("config/art/auto-memory.json"),
+        b"{\"enabled\":true}",
+    )
+    .unwrap();
 
     // 6 vaults including empty codex-secondary, non-empty dsh-secondary, and financial-pa.
     create_v040_vault(
@@ -468,7 +506,12 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
     create_v040_vault(
         &home.join("data/art/agents/financial-pa/art.sqlite3"),
         "financial-pa",
-        &[("artm_FPA1", "active", "semantic", "Financial PA isolated note")],
+        &[(
+            "artm_FPA1",
+            "active",
+            "semantic",
+            "Financial PA isolated note",
+        )],
     );
 
     // Control DB with 1 active Knowledge Edition (portable relative path under knowledge-vault/) + 1 revoked edition
@@ -518,7 +561,8 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
 
     // 1. Active lock must fail closed
     {
-        let locker = Connection::open(home.join("data/art/agents/codex-primary/art.sqlite3")).unwrap();
+        let locker =
+            Connection::open(home.join("data/art/agents/codex-primary/art.sqlite3")).unwrap();
         locker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
         let out = Command::new(&bin)
             .args([
@@ -564,7 +608,11 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
         ])
         .output()
         .unwrap();
-    assert!(mig.status.success(), "migrate failed: {}", String::from_utf8_lossy(&mig.stderr));
+    assert!(
+        mig.status.success(),
+        "migrate failed: {}",
+        String::from_utf8_lossy(&mig.stderr)
+    );
     let mig_json: Value = serde_json::from_slice(&mig.stdout).unwrap();
     assert_eq!(mig_json["hash_mismatches"], 0);
     assert_eq!(mig_json["knowledge_editions_migrated"], 1);
@@ -572,13 +620,19 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
 
     // Verify all 8 personal memories (incl. all 5 statuses from AG + CX + DSH + DSH2) and 1 isolated FPA memory.
     let p_db = Connection::open(home.join("spaces/personal/art.sqlite3")).unwrap();
-    let p_cnt: i64 = p_db.query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0)).unwrap();
-    let p_docs: i64 = p_db.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0)).unwrap();
+    let p_cnt: i64 = p_db
+        .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
+        .unwrap();
+    let p_docs: i64 = p_db
+        .query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(p_cnt, 8);
     assert_eq!(p_docs, 1);
 
     let f_db = Connection::open(home.join("spaces/financial-pa/art.sqlite3")).unwrap();
-    let f_cnt: i64 = f_db.query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0)).unwrap();
+    let f_cnt: i64 = f_db
+        .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(f_cnt, 1);
 
     // 4. Second run must be idempotent (0 duplicates).
@@ -594,7 +648,9 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
         .output()
         .unwrap();
     assert!(mig2.status.success());
-    let p_cnt2: i64 = p_db.query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0)).unwrap();
+    let p_cnt2: i64 = p_db
+        .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(p_cnt2, 8);
 
     // Simulate binary replacement with v2 before rollback.
@@ -614,7 +670,11 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
         ])
         .output()
         .unwrap();
-    assert!(rb.status.success(), "rollback failed: {}", String::from_utf8_lossy(&rb.stderr));
+    assert!(
+        rb.status.success(),
+        "rollback failed: {}",
+        String::from_utf8_lossy(&rb.stderr)
+    );
     assert!(!home.join("spaces").exists());
     assert_eq!(sha256_file(&bin_path), before_bin_sha);
 
@@ -632,7 +692,9 @@ fn ac7_migrate_v2_lock_rejection_idempotency_and_byte_exact_rollback() {
         assert!(after_snap.contains_key(rel), "missing restored file: {rel}");
         if rel.ends_with(".sqlite3") {
             let conn = Connection::open(home.join(rel)).unwrap();
-            let ok: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+            let ok: String = conn
+                .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(ok, "ok", "integrity check failed for {rel}");
         } else {
             assert_eq!(after_snap[rel], *sha, "byte mismatch for {rel}");

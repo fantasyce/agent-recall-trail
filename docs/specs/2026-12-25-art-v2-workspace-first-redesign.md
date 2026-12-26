@@ -5,8 +5,8 @@
 - **日期**：2026-12-25
 - **基线版本**：ART `v0.4.0`（`main` 提交 `23d2f70`）
 - **目标版本**：ART `v2.0.0`
-- **关联仓库**：`/Users/fanhcy/Documents/projects/agent-recall-trail`
-- **下游生产依赖**：`/Users/fanhcy/Documents/projects/financial-pa`（独立业务空间，须零代码改动兼容）
+- **关联仓库**：`agent-recall-trail`
+- **下游生产依赖**：`financial-pa`（独立业务空间，须零代码改动兼容）
 
 ### Rev 2 修订日志（逐项关闭独立审批意见）
 
@@ -64,7 +64,7 @@
 
 ### 1.4 关键下游兼容基线（实测 `financial-pa` 源码）
 
-经审计 [art.py](file:///Users/fanhcy/Documents/projects/financial-pa/src/financial_pa/art.py)、[mcp_contract.py](file:///Users/fanhcy/Documents/projects/financial-pa/src/financial_pa/mcp_contract.py)、[experience.py](file:///Users/fanhcy/Documents/projects/financial-pa/src/financial_pa/experience.py) 与 [runtime.py](file:///Users/fanhcy/Documents/projects/financial-pa/src/financial_pa/runtime.py#L4025-L4155)，`financial-pa` 存在以下硬契约：
+经审计 `financial_pa/art.py`、`financial_pa/mcp_contract.py`、`financial_pa/experience.py` 与 `financial_pa/runtime.py`，`financial-pa` 存在以下硬契约：
 
 - 启动命令：`~/.local/bin/art mcp serve --agent financial-pa`（**每次工具调用都会冷启一个新进程**）。
 - 前置校验：`call_checked()` 在**每次**调用前拉取 `list_tools()` 的 `inputSchema` 并执行**严格 `jsonschema.validate()`**。
@@ -78,7 +78,7 @@
   5. `art_feedback`：`{subject_ref, signal, safe_note, idempotency_key}`（`safe_note` 可为 `null`）
   6. `art_memory_consolidate`：`{dry_run, scope_key, add_relations}`（`dry_run` 与 `apply` 语义相反；`add_relations` 支持 `depends_on|supersedes|applies_to|related_to|derived_from`）
 
-> **仓库治理契约冲突处理**：现有 [AGENTS.md](file:///Users/fanhcy/Documents/projects/agent-recall-trail/AGENTS.md) 规定“Keep every Agent Vault in a physically distinct SQLite file”及“Agents cannot perform human governance”。经用户批准本方案后，**M1 第一步须同步修订 `AGENTS.md`**，更新为“Space-First 物理隔离（`personal` 与 `financial-pa` 严格分离）+ 零仪式安全自治 + 不可绕过安全红线”。
+> **仓库治理契约冲突处理**：现有 `AGENTS.md` 规定“Keep every Agent Vault in a physically distinct SQLite file”及“Agents cannot perform human governance”。经用户批准本方案后，**M1 第一步须同步修订 `AGENTS.md`**，更新为“Space-First 物理隔离（`personal` 与 `financial-pa` 严格分离）+ 零仪式安全自治 + 不可绕过安全红线”。
 
 ---
 
@@ -371,7 +371,7 @@ art migrate-v2 --rollback ~/.across/backups/v0.4.0-<timestamp> --confirm
 
 - **M0 — 复审签批与契约冻结**：确认 Rev 2 获 `APPROVE`，冻结 AC-1~AC-7 与 D1~D5。
 - **M1 — 契约更新 + 大减法 + 核心重构 + 双模式兼容层**：
-  1. 同步修订 [AGENTS.md](file:///Users/fanhcy/Documents/projects/agent-recall-trail/AGENTS.md)；
+  1. 同步修订 `AGENTS.md`；
   2. 将 6 crates 收敛为 4 crates（`art-core`、`art-store`、`art-mcp`、`art-cli`），删除 `governance_ui`、Elicitation、`backup.rs`、`navigation.rs`、控制库与重型依赖；
   3. 落地统一 `art-core` 敏感内容拦截器、修正 PRAGMA 顺序的 `art-store`、独立 `write_receipts`、CAS 修订、排他锁原子只读 `wiki/` 镜像；
   4. 落地双模式 MCP 路由（v2 8 工具 / legacy 6 工具）。

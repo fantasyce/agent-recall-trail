@@ -172,7 +172,9 @@ pub fn parse_kind_alias(raw: &str) -> ArtResult<&'static str> {
         "semantic" | "fact" => Ok("semantic"),
         "procedure" => Ok("procedure"),
         "decision" => Ok("decision"),
-        other => Err(ArtError::InvalidInput(format!("unknown memory kind: {other}"))),
+        other => Err(ArtError::InvalidInput(format!(
+            "unknown memory kind: {other}"
+        ))),
     }
 }
 
@@ -397,7 +399,10 @@ impl FeedbackSignal {
     }
 
     pub const fn is_negative(self) -> bool {
-        matches!(self, Self::Harmful | Self::Stale | Self::Conflict | Self::Unsafe)
+        matches!(
+            self,
+            Self::Harmful | Self::Stale | Self::Conflict | Self::Unsafe
+        )
     }
 }
 
@@ -470,7 +475,11 @@ pub fn sha256_hex(text: &str) -> String {
 
 /// Shared CJK-aware token budget estimator:
 /// `ceil(cjk_chars * 1.2 + ascii_words * 1.3)`.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
 pub fn estimate_tokens(text: &str) -> usize {
     let mut cjk_chars = 0usize;
     let mut ascii_words = 0usize;

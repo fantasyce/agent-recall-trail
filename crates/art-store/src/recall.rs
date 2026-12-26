@@ -111,8 +111,15 @@ pub fn recall(
     let vec_status = vectors::vector_status(conn, provider);
 
     let (mut items, effective_mode, fallback_reason) = if req.mode == RecallMode::Brief {
-        (score_brief(&mut candidates, &resolved.project, now), "brief", None)
-    } else if matches!(req.mode, RecallMode::Auto | RecallMode::Hybrid | RecallMode::Semantic) {
+        (
+            score_brief(&mut candidates, &resolved.project, now),
+            "brief",
+            None,
+        )
+    } else if matches!(
+        req.mode,
+        RecallMode::Auto | RecallMode::Hybrid | RecallMode::Semantic
+    ) {
         score_hybrid_or_fallback(
             conn,
             &mut candidates,
@@ -203,14 +210,22 @@ fn score_hybrid_or_fallback(
     let stored_vecs = load_matching_vectors(conn, &fp.value, candidates)?;
     if stored_vecs.is_empty() {
         let items = score_lexical(conn, candidates, query, target_project, now)?;
-        return Ok((items, "lexical", Some("semantic_vectors_not_indexed".into())));
+        return Ok((
+            items,
+            "lexical",
+            Some("semantic_vectors_not_indexed".into()),
+        ));
     }
 
     let query_vec = match provider.embed(&[query.to_owned()]) {
         Ok(mut v) if !v.is_empty() => v.swap_remove(0),
         _ => {
             let items = score_lexical(conn, candidates, query, target_project, now)?;
-            return Ok((items, "lexical", Some("embedding_endpoint_unreachable".into())));
+            return Ok((
+                items,
+                "lexical",
+                Some("embedding_endpoint_unreachable".into()),
+            ));
         }
     };
 
@@ -354,7 +369,12 @@ fn load_matching_vectors(
 ) -> ArtResult<Vec<((String, String), Vec<f32>)>> {
     let want: HashMap<(&str, &str), &str> = candidates
         .iter()
-        .map(|c| ((c.item_kind.as_str(), c.id.as_str()), c.content_hash.as_str()))
+        .map(|c| {
+            (
+                (c.item_kind.as_str(), c.id.as_str()),
+                c.content_hash.as_str(),
+            )
+        })
         .collect();
     let mut stmt = conn
         .prepare(
@@ -484,8 +504,20 @@ fn load_candidates(
             })
             .map_err(map_db)?;
         for r in rows {
-            let (id, proj, title, summary, ent_json, anc_json, chash, status, client, ingested, rev, valid_until) =
-                r.map_err(map_db)?;
+            let (
+                id,
+                proj,
+                title,
+                summary,
+                ent_json,
+                anc_json,
+                chash,
+                status,
+                client,
+                ingested,
+                rev,
+                valid_until,
+            ) = r.map_err(map_db)?;
             if status == "candidate" && !include_candidates {
                 continue;
             }
@@ -673,10 +705,7 @@ fn score_lexical(
             c.reasons.push("exact_phrase".into());
         }
 
-        let token_hits = tokens
-            .iter()
-            .filter(|t| hay.contains(t.as_str()))
-            .count();
+        let token_hits = tokens.iter().filter(|t| hay.contains(t.as_str())).count();
         if token_hits > 0 {
             #[allow(clippy::cast_precision_loss)]
             let ratio = token_hits as f64 / tokens.len().max(1) as f64;
@@ -685,10 +714,7 @@ fn score_lexical(
         }
 
         if !bigrams.is_empty() {
-            let bg_hits = bigrams
-                .iter()
-                .filter(|b| hay.contains(b.as_str()))
-                .count();
+            let bg_hits = bigrams.iter().filter(|b| hay.contains(b.as_str())).count();
             if bg_hits > 0 {
                 #[allow(clippy::cast_precision_loss)]
                 let ratio = bg_hits as f64 / bigrams.len().max(1) as f64;
@@ -802,7 +828,10 @@ fn cjk_bigrams(q: &str) -> Vec<String> {
     out
 }
 
-fn query_fts_ranks(conn: &Connection, tokens: &[String]) -> ArtResult<HashMap<(String, String), usize>> {
+fn query_fts_ranks(
+    conn: &Connection,
+    tokens: &[String],
+) -> ArtResult<HashMap<(String, String), usize>> {
     if tokens.is_empty() {
         return Ok(HashMap::new());
     }

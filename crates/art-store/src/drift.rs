@@ -62,7 +62,10 @@ fn probe_single_file_anchor(anchor: &SourceAnchor, canon_cwd: &Path) -> DriftChe
     };
 
     // Quick parent-dir escape rejection.
-    if candidate.components().any(|c| matches!(c, Component::ParentDir)) {
+    if candidate
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
         return DriftCheck {
             locator: anchor.locator.clone(),
             status: DriftStatus::SkippedOutOfScope,

@@ -6,10 +6,9 @@ use std::{
 
 use art_core::{
     ArtError, ArtPaths, ArtResult, ClientKind, DocKey, FeedbackSignal, MemoryArtifact,
-    MemoryPayload, MemoryScope, PlaybookBullet, PlaybookCategory, PlaybookStatus,
-    ProjectSlug, RelationType, Sensitivity, SourceAnchor, SpaceId, canonical_json_hash,
-    check_content_safety, normalize_entities, normalize_project_slug,
-    models::sha256_hex,
+    MemoryPayload, MemoryScope, PlaybookBullet, PlaybookCategory, PlaybookStatus, ProjectSlug,
+    RelationType, Sensitivity, SourceAnchor, SpaceId, canonical_json_hash, check_content_safety,
+    models::sha256_hex, normalize_entities, normalize_project_slug,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -292,49 +291,56 @@ impl SpaceStore {
         let result = {
             let mut guard = self.lock_conn()?;
             with_write_tx(&mut guard, |tx| {
-            if let Some(replayed) = lookup_receipt(
-                tx,
-                self.space_id.as_str(),
-                req.writer_client.as_str(),
-                &req.idempotency_key,
-                &payload_hash,
-            )? {
-                let (mid, rev) = parse_memory_ref(&replayed.target_ref)?;
-                return Ok(RememberResult {
-                    memory_id: mid,
-                    memory_ref: replayed.target_ref,
-                    revision: rev,
-                    disposition: "duplicate".into(),
-                    reason: "idempotency_replay".into(),
-                    replayed: true,
-                    receipt_id: replayed.receipt_id,
-                    content_hash: content_hash.clone(),
-                });
-            }
-
-            let since = (now - ChronoDuration::seconds(60)).to_rfc3339();
-            check_burst_write_limit(tx, self.space_id.as_str(), req.writer_client.as_str(), &since)?;
-
-            let receipt_id = format!("artr_{}", Ulid::new());
-            if let (Some(mid), Some(exp_rev)) = (req.memory_id.as_deref(), req.expected_revision) {
-                let current_rev: Option<u32> = tx
-                    .query_row(
-                        "SELECT revision FROM memories WHERE id = ?1",
-                        params![mid],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(map_db)?;
-                let Some(cur) = current_rev else {
-                    return Err(ArtError::NotFound);
-                };
-                if cur != exp_rev {
-                    return Err(ArtError::RevisionConflict(format!(
-                        "expected revision {exp_rev} for {mid}, found {cur}"
-                    )));
+                if let Some(replayed) = lookup_receipt(
+                    tx,
+                    self.space_id.as_str(),
+                    req.writer_client.as_str(),
+                    &req.idempotency_key,
+                    &payload_hash,
+                )? {
+                    let (mid, rev) = parse_memory_ref(&replayed.target_ref)?;
+                    return Ok(RememberResult {
+                        memory_id: mid,
+                        memory_ref: replayed.target_ref,
+                        revision: rev,
+                        disposition: "duplicate".into(),
+                        reason: "idempotency_replay".into(),
+                        replayed: true,
+                        receipt_id: replayed.receipt_id,
+                        content_hash: content_hash.clone(),
+                    });
                 }
-                let next_rev = cur + 1;
-                tx.execute(
+
+                let since = (now - ChronoDuration::seconds(60)).to_rfc3339();
+                check_burst_write_limit(
+                    tx,
+                    self.space_id.as_str(),
+                    req.writer_client.as_str(),
+                    &since,
+                )?;
+
+                let receipt_id = format!("artr_{}", Ulid::new());
+                if let (Some(mid), Some(exp_rev)) =
+                    (req.memory_id.as_deref(), req.expected_revision)
+                {
+                    let current_rev: Option<u32> = tx
+                        .query_row(
+                            "SELECT revision FROM memories WHERE id = ?1",
+                            params![mid],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .map_err(map_db)?;
+                    let Some(cur) = current_rev else {
+                        return Err(ArtError::NotFound);
+                    };
+                    if cur != exp_rev {
+                        return Err(ArtError::RevisionConflict(format!(
+                            "expected revision {exp_rev} for {mid}, found {cur}"
+                        )));
+                    }
+                    let next_rev = cur + 1;
+                    tx.execute(
                     "UPDATE memories SET title=?1, summary=?2, payload_json=?3, entities_json=?4, anchors_json=?5,
                      writer_client=?6, ingested_at=?7, revision=?8, content_hash=?9, status='active'
                      WHERE id=?10",
@@ -352,7 +358,7 @@ impl SpaceStore {
                     ],
                 )
                 .map_err(map_db)?;
-                tx.execute(
+                    tx.execute(
                     "INSERT INTO memory_revisions(memory_id, revision, payload_json, content_hash, writer_client, reason, changed_at)
                      VALUES (?1,?2,?3,?4,?5,?6,?7)",
                     params![
@@ -366,62 +372,69 @@ impl SpaceStore {
                     ],
                 )
                 .map_err(map_db)?;
-                update_fts(tx, "memory", mid, project_slug.as_str(), &req.title, &req.summary)?;
-                let mref = format!("memory:{mid}@{next_rev}");
-                insert_receipt(
-                    tx,
-                    self.space_id.as_str(),
-                    req.writer_client.as_str(),
-                    &req.idempotency_key,
-                    "revision",
-                    &mref,
-                    &payload_hash,
-                    &receipt_id,
-                    "activated",
-                    "revised",
-                    &now.to_rfc3339(),
-                )?;
-                return Ok(RememberResult {
-                    memory_id: mid.to_owned(),
-                    memory_ref: mref,
-                    revision: next_rev,
-                    disposition: "activated".into(),
-                    reason: "revised".into(),
-                    replayed: false,
-                    receipt_id,
-                    content_hash: content_hash.clone(),
-                });
-            }
+                    update_fts(
+                        tx,
+                        "memory",
+                        mid,
+                        project_slug.as_str(),
+                        &req.title,
+                        &req.summary,
+                    )?;
+                    let mref = format!("memory:{mid}@{next_rev}");
+                    insert_receipt(
+                        tx,
+                        self.space_id.as_str(),
+                        req.writer_client.as_str(),
+                        &req.idempotency_key,
+                        "revision",
+                        &mref,
+                        &payload_hash,
+                        &receipt_id,
+                        "activated",
+                        "revised",
+                        &now.to_rfc3339(),
+                    )?;
+                    return Ok(RememberResult {
+                        memory_id: mid.to_owned(),
+                        memory_ref: mref,
+                        revision: next_rev,
+                        disposition: "activated".into(),
+                        reason: "revised".into(),
+                        replayed: false,
+                        receipt_id,
+                        content_hash: content_hash.clone(),
+                    });
+                }
 
-            // New memory (auto-supersede exact same title + project).
-            let memory_id = MemoryArtifact::new_id();
-            let old_ids: Vec<String> = {
-                let mut stmt = tx
+                // New memory (auto-supersede exact same title + project).
+                let memory_id = MemoryArtifact::new_id();
+                let old_ids: Vec<String> = {
+                    let mut stmt = tx
                     .prepare(
                         "SELECT id FROM memories WHERE project = ?1 AND lower(title) = lower(?2) AND status = 'active'",
                     )
                     .map_err(map_db)?;
-                stmt.query_map(params![project_slug.as_str(), req.title], |r| r.get(0))
-                    .map_err(map_db)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(map_db)?
-            };
-            for old in &old_ids {
-                tx.execute(
-                    "UPDATE memories SET status='superseded', superseded_by=?1 WHERE id=?2",
-                    params![memory_id, old],
-                )
-                .map_err(map_db)?;
-                delete_fts(tx, "memory", old)?;
-                tx.execute(
+                    stmt.query_map(params![project_slug.as_str(), req.title], |r| r.get(0))
+                        .map_err(map_db)?
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(map_db)?
+                };
+                for old in &old_ids {
+                    tx.execute(
+                        "UPDATE memories SET status='superseded', superseded_by=?1 WHERE id=?2",
+                        params![memory_id, old],
+                    )
+                    .map_err(map_db)?;
+                    delete_fts(tx, "memory", old)?;
+                    tx.execute(
                     "INSERT OR IGNORE INTO relations(src_kind, src_id, rel_type, dst_kind, dst_id, created_at)
                      VALUES ('memory', ?1, 'supersedes', 'memory', ?2, ?3)",
                     params![memory_id, old, now.to_rfc3339()],
                 )
                 .map_err(map_db)?;
-            }
+                }
 
-            tx.execute(
+                tx.execute(
                 "INSERT INTO memories(id, space_id, project, kind, title, summary, payload_json, scope_json, sensitivity,
                  entities_json, anchors_json, writer_client, observed_at, ingested_at, valid_until, revision, status, content_hash)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,1,'active',?16)",
@@ -449,7 +462,7 @@ impl SpaceStore {
                 ],
             )
             .map_err(map_db)?;
-            tx.execute(
+                tx.execute(
                 "INSERT INTO memory_revisions(memory_id, revision, payload_json, content_hash, writer_client, reason, changed_at)
                  VALUES (?1,1,?2,?3,?4,'capture',?5)",
                 params![
@@ -461,32 +474,39 @@ impl SpaceStore {
                 ],
             )
             .map_err(map_db)?;
-            update_fts(tx, "memory", &memory_id, project_slug.as_str(), &req.title, &req.summary)?;
-            let mref = format!("memory:{memory_id}@1");
-            insert_receipt(
-                tx,
-                self.space_id.as_str(),
-                req.writer_client.as_str(),
-                &req.idempotency_key,
-                "capture",
-                &mref,
-                &payload_hash,
-                &receipt_id,
-                "activated",
-                "autonomous_local_activated",
-                &now.to_rfc3339(),
-            )?;
-            Ok(RememberResult {
-                memory_id,
-                memory_ref: mref,
-                revision: 1,
-                disposition: "activated".into(),
-                reason: "autonomous_local_activated".into(),
-                replayed: false,
-                receipt_id,
-                content_hash: content_hash.clone(),
+                update_fts(
+                    tx,
+                    "memory",
+                    &memory_id,
+                    project_slug.as_str(),
+                    &req.title,
+                    &req.summary,
+                )?;
+                let mref = format!("memory:{memory_id}@1");
+                insert_receipt(
+                    tx,
+                    self.space_id.as_str(),
+                    req.writer_client.as_str(),
+                    &req.idempotency_key,
+                    "capture",
+                    &mref,
+                    &payload_hash,
+                    &receipt_id,
+                    "activated",
+                    "autonomous_local_activated",
+                    &now.to_rfc3339(),
+                )?;
+                Ok(RememberResult {
+                    memory_id,
+                    memory_ref: mref,
+                    revision: 1,
+                    disposition: "activated".into(),
+                    reason: "autonomous_local_activated".into(),
+                    replayed: false,
+                    receipt_id,
+                    content_hash: content_hash.clone(),
+                })
             })
-        })
         }?;
 
         // Best-effort post-commit incremental embedding strictly OUTSIDE write tx.
@@ -603,7 +623,9 @@ impl SpaceStore {
                             ArtError::InvalidInput("bullet_id is required".into())
                         })?;
                         let exp = req.expected_revision.ok_or_else(|| {
-                            ArtError::InvalidInput("expected_revision is required for CAS update".into())
+                            ArtError::InvalidInput(
+                                "expected_revision is required for CAS update".into(),
+                            )
                         })?;
                         let row: Option<(u32, String, String, String)> = tx
                             .query_row(
@@ -623,9 +645,7 @@ impl SpaceStore {
                         }
                         let next_rev = cur_rev + 1;
                         let new_content = req.content.clone().unwrap_or(cur_content);
-                        let new_cat = req
-                            .category
-                            .map_or(cur_cat, |c| c.as_str().to_owned());
+                        let new_cat = req.category.map_or(cur_cat, |c| c.as_str().to_owned());
                         let new_status = match req.op {
                             PlaybookOp::Deprecate => PlaybookStatus::Deprecated.as_str(),
                             _ => PlaybookStatus::Active.as_str(),
@@ -829,7 +849,14 @@ impl SpaceStore {
                 )
                 .map_err(map_db)?;
                 let body = format!("{}\n{}", req.applicability, req.markdown);
-                update_fts(tx, "doc", doc_key.as_str(), project.as_str(), &req.title, &body)?;
+                update_fts(
+                    tx,
+                    "doc",
+                    doc_key.as_str(),
+                    project.as_str(),
+                    &req.title,
+                    &body,
+                )?;
                 let receipt_id = format!("artr_{}", Ulid::new());
                 insert_receipt(
                     tx,
@@ -1020,7 +1047,21 @@ impl SpaceStore {
                 )
                 .optional()
                 .map_err(map_db)?;
-            let Some((proj, kind, title, summary, payload_json, ent_json, anc_json, client, ingested, cur_rev, status, superseded_by)) = row else {
+            let Some((
+                proj,
+                kind,
+                title,
+                summary,
+                payload_json,
+                ent_json,
+                anc_json,
+                client,
+                ingested,
+                cur_rev,
+                status,
+                superseded_by,
+            )) = row
+            else {
                 return Err(ArtError::NotFound);
             };
             let rev_payload: Option<(String, String)> = guard
@@ -1073,7 +1114,8 @@ impl SpaceStore {
                 )
                 .optional()
                 .map_err(map_db)?;
-            let Some((proj, cat, content, helpful, harmful, anc_json, client, rev, status)) = row else {
+            let Some((proj, cat, content, helpful, harmful, anc_json, client, rev, status)) = row
+            else {
                 return Err(ArtError::NotFound);
             };
             let mut data = json!({
@@ -1161,8 +1203,11 @@ impl SpaceStore {
                 archived += expired.len();
                 if req.apply {
                     for id in expired {
-                        tx.execute("UPDATE memories SET status='archived' WHERE id=?1", params![id])
-                            .map_err(map_db)?;
+                        tx.execute(
+                            "UPDATE memories SET status='archived' WHERE id=?1",
+                            params![id],
+                        )
+                        .map_err(map_db)?;
                         delete_fts(tx, "memory", &id)?;
                     }
                 }
@@ -1260,13 +1305,25 @@ impl SpaceStore {
             .query_row("PRAGMA quick_check", [], |r| r.get(0))
             .map_err(map_db)?;
         let memory_count: i64 = guard
-            .query_row("SELECT COUNT(*) FROM memories WHERE status='active'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM memories WHERE status='active'",
+                [],
+                |r| r.get(0),
+            )
             .map_err(map_db)?;
         let bullet_count: i64 = guard
-            .query_row("SELECT COUNT(*) FROM playbook_bullets WHERE status='active'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM playbook_bullets WHERE status='active'",
+                [],
+                |r| r.get(0),
+            )
             .map_err(map_db)?;
         let doc_count: i64 = guard
-            .query_row("SELECT COUNT(*) FROM documents WHERE status='active'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM documents WHERE status='active'",
+                [],
+                |r| r.get(0),
+            )
             .map_err(map_db)?;
         let auto_enabled: String = guard
             .query_row(

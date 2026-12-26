@@ -27,7 +27,9 @@ fn validate_identifier(raw: &str, kind: &str, re: &Regex) -> ArtResult<String> {
 
 macro_rules! slug_newtype {
     ($name:ident, $label:expr, $regex:expr) => {
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+        #[derive(
+            Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+        )]
         #[serde(transparent)]
         pub struct $name(String);
 
@@ -164,9 +166,18 @@ mod tests {
 
     #[test]
     fn project_normalization_collapses_variants() {
-        assert_eq!(normalize_project_slug("Picture Assistant"), "picture-assistant");
-        assert_eq!(normalize_project_slug("picture_assistant"), "picture-assistant");
-        assert_eq!(normalize_project_slug("  picture--assistant  "), "picture-assistant");
+        assert_eq!(
+            normalize_project_slug("Picture Assistant"),
+            "picture-assistant"
+        );
+        assert_eq!(
+            normalize_project_slug("picture_assistant"),
+            "picture-assistant"
+        );
+        assert_eq!(
+            normalize_project_slug("  picture--assistant  "),
+            "picture-assistant"
+        );
         assert_eq!(normalize_project_slug("   "), "global");
     }
 }

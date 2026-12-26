@@ -1,18 +1,18 @@
 {
   "schema_version": 1,
-  "release": "v0.4.0",
-  "release_commit": "resolved-by-v0.4.0-tag",
+  "release": "v2.0.0",
+  "release_commit": "resolved-by-v2.0.0-tag",
   "published_at": null,
   "channels": [
     {
       "id": "github-release",
       "status": "prepared",
-      "public_url": "https://github.com/fantasyce/agent-recall-trail/releases/tag/v0.4.0"
+      "public_url": "https://github.com/fantasyce/agent-recall-trail/releases/tag/v2.0.0"
     },
     {
       "id": "mcp-registry",
       "status": "prepared",
-      "public_url": "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.fantasyce%2Fagent-recall-trail/versions/0.4.0"
+      "public_url": "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.fantasyce%2Fagent-recall-trail/versions/2.0.0"
     },
     {
       "id": "github-pages",

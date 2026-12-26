@@ -13,7 +13,10 @@ const MAX_WRITES_PER_MINUTE: i64 = 120;
 #[allow(clippy::needless_pass_by_value)]
 pub fn map_db(err: rusqlite::Error) -> ArtError {
     if let rusqlite::Error::SqliteFailure(inner, _) = &err
-        && matches!(inner.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+        && matches!(
+            inner.code,
+            ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked
+        )
     {
         return ArtError::DbBusy;
     }
@@ -76,7 +79,8 @@ fn open_rw_with_retries(path: &Path, set_wal: bool) -> ArtResult<Connection> {
                     return Err(mapped);
                 }
                 if set_wal {
-                    let wal_res = conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=1000;");
+                    let wal_res = conn
+                        .execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=1000;");
                     if let Err(err) = wal_res {
                         let mapped = map_db(err);
                         if mapped == ArtError::DbBusy && attempt < MAX_BUSY_RETRIES {

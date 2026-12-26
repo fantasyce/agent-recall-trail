@@ -32,8 +32,13 @@ fn mode_a_v2_exposes_exact_eight_tools_without_legacy_aliases() {
         .find(|s| s["name"] == "art_feedback")
         .unwrap();
     let text = fb_schema.to_string();
-    for sig in ["helpful", "harmful", "relevant", "stale", "conflict", "unsafe"] {
-        assert!(text.contains(sig), "missing v2 signal {sig} in schema: {text}");
+    for sig in [
+        "helpful", "harmful", "relevant", "stale", "conflict", "unsafe",
+    ] {
+        assert!(
+            text.contains(sig),
+            "missing v2 signal {sig} in schema: {text}"
+        );
     }
 }
 
@@ -64,6 +69,12 @@ fn mode_b_legacy_exposes_exact_six_tools_with_four_feedback_signals() {
     for sig in ["relevant", "stale", "conflict", "unsafe"] {
         assert!(text.contains(sig), "missing legacy signal {sig}: {text}");
     }
-    assert!(!text.contains("\"helpful\""), "legacy schema must not expose helpful: {text}");
-    assert!(!text.contains("\"harmful\""), "legacy schema must not expose harmful: {text}");
+    assert!(
+        !text.contains("\"helpful\""),
+        "legacy schema must not expose helpful: {text}"
+    );
+    assert!(
+        !text.contains("\"harmful\""),
+        "legacy schema must not expose harmful: {text}"
+    );
 }

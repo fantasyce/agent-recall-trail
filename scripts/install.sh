@@ -38,25 +38,20 @@ if [[ ! -f "$binary" || ! -x "$binary" ]]; then
   echo 'ART binary must be a regular executable file' >&2
   exit 64
 fi
-if [[ "$($binary --version)" != 'art 0.4.0' ]]; then
-  echo 'ART installer accepts only the 0.4.0 binary' >&2
+if [[ "$($binary --version)" != 'art 2.0.0' ]]; then
+  echo 'ART installer accepts only the 2.0.0 binary' >&2
   exit 64
 fi
 
-mkdir -p "$art_home/bin" "$art_home/config/art" "$art_home/data/art" "$art_home/logs/art"
-chmod 700 "$art_home/config/art" "$art_home/data/art" "$art_home/logs/art"
+mkdir -p "$art_home/bin" "$art_home/config/art" "$art_home/spaces" "$art_home/logs/art"
+chmod 700 "$art_home/config/art" "$art_home/spaces" "$art_home/logs/art"
 staging="$(mktemp -d "$art_home/.art-install.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 install -m 0755 "$binary" "$staging/art"
-test "$("$staging/art" --version)" = 'art 0.4.0'
+test "$("$staging/art" --version)" = 'art 2.0.0'
 mv -f "$staging/art" "$art_home/bin/art"
 
-config_tmp="$art_home/config/art/.config.json.tmp.$$"
-printf '{\n  "schema": "art.config.v1",\n  "home": "%s"\n}\n' "$art_home" > "$config_tmp"
-chmod 600 "$config_tmp"
-mv -f "$config_tmp" "$art_home/config/art/config.json"
-
-if [[ ! -f "$art_home/config/art/commitment.key" ]]; then
+if [[ ! -f "$art_home/spaces/personal/art.sqlite3" ]]; then
   "$art_home/bin/art" --home "$art_home" init --confirm >/dev/null
 fi
 
@@ -73,4 +68,4 @@ link_tmp="$(dirname "$link_path")/.art-link.$$"
 ln -s "$art_home/bin/art" "$link_tmp"
 mv -f "$link_tmp" "$link_path"
 
-echo "installed ART 0.4.0 at $art_home/bin/art"
+echo "installed ART 2.0.0 at $art_home/bin/art"

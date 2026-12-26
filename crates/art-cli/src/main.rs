@@ -11,7 +11,11 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::json;
 
 #[derive(Debug, Parser)]
-#[command(name = "art", version, about = "ART v2.0 — Space-First local brain for coding agents")]
+#[command(
+    name = "art",
+    version,
+    about = "ART v2.0 — Space-First local brain for coding agents"
+)]
 struct Cli {
     /// Explicit ART home directory (defaults to `ART_HOME` env or ~/.across).
     #[arg(long, global = true)]
@@ -182,7 +186,9 @@ fn main() -> Result<()> {
                 budget_tokens: budget,
             })?;
             match format {
-                PrefetchFormat::CodexHook => println!("{}", serde_json::to_string(&res.codex_hook_json)?),
+                PrefetchFormat::CodexHook => {
+                    println!("{}", serde_json::to_string(&res.codex_hook_json)?);
+                }
                 PrefetchFormat::Markdown => {
                     if !res.markdown.is_empty() {
                         println!("{}", res.markdown);
@@ -212,11 +218,12 @@ fn main() -> Result<()> {
             println!("Initialized ART v2.0 at {}", paths.root().display());
         }
         Commands::Mcp {
-            action: McpCommands::Serve {
-                space,
-                client,
-                agent,
-            },
+            action:
+                McpCommands::Serve {
+                    space,
+                    client,
+                    agent,
+                },
         } => {
             tracing_subscriber::fmt()
                 .with_writer(std::io::stderr)
@@ -369,9 +376,14 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn run_anchor_audit(store: &SpaceStore, cwd: Option<&std::path::Path>) -> Result<serde_json::Value> {
+fn run_anchor_audit(
+    store: &SpaceStore,
+    cwd: Option<&std::path::Path>,
+) -> Result<serde_json::Value> {
     let raw = store.raw_conn();
-    let guard = raw.lock().map_err(|_| anyhow::anyhow!("connection mutex poisoned"))?;
+    let guard = raw
+        .lock()
+        .map_err(|_| anyhow::anyhow!("connection mutex poisoned"))?;
     let mut anchors = Vec::new();
     for sql in [
         "SELECT anchors_json FROM memories WHERE status='active'",
