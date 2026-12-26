@@ -5,7 +5,7 @@ use std::{
 };
 
 use art_core::{
-    ArtResult, detect_unsafe_text, estimate_tokens, normalize_project_slug,
+    ArtResult, SourceAnchor, detect_unsafe_text, estimate_tokens, normalize_project_slug,
 };
 use chrono::{DateTime, Utc};
 use jieba_rs::Jieba;
@@ -13,12 +13,20 @@ use rusqlite::{Connection, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{db::map_db, project::resolve_project};
+use crate::{
+    db::map_db,
+    drift::{DriftCheck, probe_anchors_in_cwd, summarize_drift_warning},
+    embedding::{EmbeddingProvider, decode_f32_le, dot_product},
+    project::resolve_project,
+    vectors,
+};
 
 static JIEBA: LazyLock<Jieba> = LazyLock::new(Jieba::new);
 
 const PROJECT_BOOST: f64 = 1.25;
 const PLAYBOOK_DECAY_FLOOR: f64 = 0.35;
+/// Decision D2 / AC-3: drop vector hits below cosine similarity 0.35.
+pub const MIN_COSINE_SIMILARITY: f32 = 0.35;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -62,6 +70,10 @@ pub struct RecallItem {
     pub match_reasons: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caution: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drift_warning: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drift_checks: Vec<DriftCheck>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,19 +90,14 @@ pub struct RecallResponse {
     pub cautions: Vec<String>,
 }
 
-pub fn recall(conn: &Connection, req: &RecallRequest<'_>) -> ArtResult<RecallResponse> {
+pub fn recall(
+    conn: &Connection,
+    req: &RecallRequest<'_>,
+    provider: Option<&dyn EmbeddingProvider>,
+) -> ArtResult<RecallResponse> {
     let resolved = resolve_project(req.project, req.cwd, req.aliases);
     let (allowed_projects, filter_all) = resolve_allowed_projects(&resolved.project, req.projects);
     let allowed_kinds = normalize_kinds(req.kinds);
-
-    let (fallback_reason, effective_mode) = match req.mode {
-        RecallMode::Brief => (None, "brief"),
-        RecallMode::Semantic | RecallMode::Hybrid => (
-            Some("embedding_endpoint_not_configured".into()),
-            "lexical",
-        ),
-        RecallMode::Auto | RecallMode::Lexical | RecallMode::FullScan => (None, "lexical"),
-    };
 
     let now = Utc::now();
     let mut candidates = load_candidates(
@@ -101,10 +108,26 @@ pub fn recall(conn: &Connection, req: &RecallRequest<'_>) -> ArtResult<RecallRes
         req.include_candidates,
     )?;
 
-    let mut items = if req.mode == RecallMode::Brief {
-        score_brief(&mut candidates, &resolved.project, now)
+    let vec_status = vectors::vector_status(conn, provider);
+
+    let (mut items, effective_mode, fallback_reason) = if req.mode == RecallMode::Brief {
+        (score_brief(&mut candidates, &resolved.project, now), "brief", None)
+    } else if matches!(req.mode, RecallMode::Auto | RecallMode::Hybrid | RecallMode::Semantic) {
+        score_hybrid_or_fallback(
+            conn,
+            &mut candidates,
+            &req.query,
+            &resolved.project,
+            req.mode,
+            provider,
+            now,
+        )?
     } else {
-        score_lexical(conn, &mut candidates, &req.query, &resolved.project, now)?
+        (
+            score_lexical(conn, &mut candidates, &req.query, &resolved.project, now)?,
+            "lexical",
+            None,
+        )
     };
 
     let max_items = req.limit.clamp(1, 40);
@@ -113,10 +136,30 @@ pub fn recall(conn: &Connection, req: &RecallRequest<'_>) -> ArtResult<RecallRes
     let mut budget_used = 0usize;
     let mut selected = Vec::new();
     let mut cautions = Vec::new();
-    for item in items {
+    let anchor_lookup: HashMap<(String, String), Vec<SourceAnchor>> = if req.cwd.is_some() {
+        candidates
+            .into_iter()
+            .filter(|c| !c.anchors.is_empty())
+            .map(|c| ((c.item_kind, c.id), c.anchors))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+
+    for mut item in items {
         let cost = estimate_tokens(&item.title) + estimate_tokens(&item.excerpt) + 8;
         if !selected.is_empty() && budget_used + cost > req.budget_tokens {
             break;
+        }
+        // Hot-path drift probe ONLY runs on final truncated Top-N selected items.
+        if let Some(cwd) = req.cwd
+            && let Some(anchors) = anchor_lookup.get(&(item.item_kind.clone(), item.id.clone()))
+        {
+            let checks = probe_anchors_in_cwd(anchors, cwd);
+            if !checks.is_empty() {
+                item.drift_warning = summarize_drift_warning(&checks);
+                item.drift_checks = checks;
+            }
         }
         if item.caution.is_some() && cautions.is_empty() {
             cautions.push("one_or_more_items_flagged_untrusted_instruction".into());
@@ -131,12 +174,215 @@ pub fn recall(conn: &Connection, req: &RecallRequest<'_>) -> ArtResult<RecallRes
         effective_mode: effective_mode.into(),
         fallback_reason,
         persist_policy: "no_automatic_capture".into(),
-        vector_status: "unavailable".into(),
+        vector_status: vec_status,
         budget_tokens: req.budget_tokens,
         estimated_tokens: budget_used,
         items: selected,
         cautions,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn score_hybrid_or_fallback(
+    conn: &Connection,
+    candidates: &mut [Candidate],
+    query: &str,
+    target_project: &str,
+    mode: RecallMode,
+    provider: Option<&dyn EmbeddingProvider>,
+    now: DateTime<Utc>,
+) -> ArtResult<(Vec<RecallItem>, &'static str, Option<String>)> {
+    let Some(provider) = provider else {
+        let reason = (mode != RecallMode::Auto).then(|| "embedding_endpoint_not_configured".into());
+        let fallback_reason = reason.or_else(|| Some("embedding_endpoint_not_configured".into()));
+        let items = score_lexical(conn, candidates, query, target_project, now)?;
+        return Ok((items, "lexical", fallback_reason));
+    };
+
+    let fp = provider.fingerprint();
+    let stored_vecs = load_matching_vectors(conn, &fp.value, candidates)?;
+    if stored_vecs.is_empty() {
+        let items = score_lexical(conn, candidates, query, target_project, now)?;
+        return Ok((items, "lexical", Some("semantic_vectors_not_indexed".into())));
+    }
+
+    let query_vec = match provider.embed(&[query.to_owned()]) {
+        Ok(mut v) if !v.is_empty() => v.swap_remove(0),
+        _ => {
+            let items = score_lexical(conn, candidates, query, target_project, now)?;
+            return Ok((items, "lexical", Some("embedding_endpoint_unreachable".into())));
+        }
+    };
+
+    // Pure-Rust cosine scan with hard floor >= 0.35.
+    let mut sem_scores: Vec<((String, String), f32)> = stored_vecs
+        .into_iter()
+        .filter_map(|(key, vec)| {
+            let cos = dot_product(&query_vec, &vec);
+            (cos >= MIN_COSINE_SIMILARITY).then_some((key, cos))
+        })
+        .collect();
+    sem_scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    let sem_ranks: HashMap<(String, String), (usize, f32)> = sem_scores
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (k, cos))| (k, (idx, cos)))
+        .collect();
+
+    if mode == RecallMode::Semantic {
+        let feedback_weights = load_feedback_weights(conn)?;
+        for c in candidates.iter_mut() {
+            if let Some(&(rank, _cos)) = sem_ranks.get(&(c.item_kind.clone(), c.id.clone())) {
+                #[allow(clippy::cast_precision_loss)]
+                let mut score = 100.0 / (60.0 + rank as f64);
+                c.reasons.push("semantic_cosine".into());
+                if c.project == target_project {
+                    score *= PROJECT_BOOST;
+                    c.reasons.push("project_boost".into());
+                }
+                score *= recency_multiplier(&c.updated_at, now);
+                if c.item_kind == "bullet" {
+                    score *= playbook_utility(c.helpful, c.harmful);
+                }
+                if let Some(&fb) = feedback_weights.get(&(c.item_kind.clone(), c.id.clone())) {
+                    score *= fb;
+                }
+                c.score = score;
+            }
+        }
+        let mut items: Vec<RecallItem> = candidates
+            .iter()
+            .filter(|c| c.score > 0.0)
+            .map(to_recall_item)
+            .collect();
+        items.sort_by(|a, b| b.score.total_cmp(&a.score));
+        return Ok((items, "semantic", None));
+    }
+
+    // Hybrid (RRF k=60) combining lexical + qualified semantic hits.
+    let q_norm = query.trim().to_lowercase();
+    let tokens = tokenize_query(&q_norm);
+    let bigrams = cjk_bigrams(&q_norm);
+    let bm25_ranks = query_fts_ranks(conn, &tokens)?;
+    let feedback_weights = load_feedback_weights(conn)?;
+    let mut matched_ids: HashMap<String, f64> = HashMap::new();
+
+    for c in candidates.iter_mut() {
+        let mut score = 0.0f64;
+        let hay = format!("{} {}", c.title, c.body).to_lowercase();
+
+        if !q_norm.is_empty() && hay.contains(&q_norm) {
+            score += 3.0;
+            c.reasons.push("exact_phrase".into());
+        }
+        let token_hits = tokens.iter().filter(|t| hay.contains(t.as_str())).count();
+        if token_hits > 0 {
+            #[allow(clippy::cast_precision_loss)]
+            let ratio = token_hits as f64 / tokens.len().max(1) as f64;
+            score += ratio * 2.0;
+            c.reasons.push("jieba_token".into());
+        }
+        if !bigrams.is_empty() {
+            let bg_hits = bigrams.iter().filter(|b| hay.contains(b.as_str())).count();
+            if bg_hits > 0 {
+                #[allow(clippy::cast_precision_loss)]
+                let ratio = bg_hits as f64 / bigrams.len() as f64;
+                score += ratio * 1.5;
+                c.reasons.push("cjk_bigram".into());
+            }
+        }
+        if let Some(&rank) = bm25_ranks.get(&(c.item_kind.clone(), c.id.clone())) {
+            #[allow(clippy::cast_precision_loss)]
+            let rrf = 100.0 / (60.0 + rank as f64);
+            score += rrf;
+            c.reasons.push("bm25_rank".into());
+        }
+        if let Some(&(s_rank, cos)) = sem_ranks.get(&(c.item_kind.clone(), c.id.clone())) {
+            #[allow(clippy::cast_precision_loss)]
+            let sem_rrf = 100.0 / (60.0 + s_rank as f64) * (1.0 + f64::from(cos));
+            score += sem_rrf;
+            c.reasons.push("semantic_cosine".into());
+        }
+        if c.entities.iter().any(|e| q_norm.contains(e.as_str())) {
+            score += 1.0;
+            c.reasons.push("entity_match".into());
+        }
+        if score <= 0.0 {
+            continue;
+        }
+        if c.project == target_project {
+            score *= PROJECT_BOOST;
+            c.reasons.push("project_boost".into());
+        }
+        score *= recency_multiplier(&c.updated_at, now);
+        if c.item_kind == "bullet" {
+            score *= playbook_utility(c.helpful, c.harmful);
+        }
+        if let Some(&fb) = feedback_weights.get(&(c.item_kind.clone(), c.id.clone())) {
+            score *= fb;
+        }
+        c.score = score;
+        matched_ids.insert(format!("{}:{}", c.item_kind, c.id), score);
+    }
+
+    let hop_boosts = load_one_hop_boosts(conn, &matched_ids)?;
+    for c in candidates.iter_mut() {
+        let key = format!("{}:{}", c.item_kind, c.id);
+        if let Some(&boost) = hop_boosts.get(&key) {
+            c.score += boost;
+            c.reasons.push("relation_hop".into());
+        }
+    }
+
+    let mut items: Vec<RecallItem> = candidates
+        .iter()
+        .filter(|c| c.score > 0.0)
+        .map(to_recall_item)
+        .collect();
+    items.sort_by(|a, b| b.score.total_cmp(&a.score));
+    Ok((items, "hybrid", None))
+}
+
+/// Load vectors ONLY for active project-filtered candidates whose `content_hash`
+/// still matches the stored vector (per-item incremental validity).
+#[allow(clippy::type_complexity)]
+fn load_matching_vectors(
+    conn: &Connection,
+    fp: &str,
+    candidates: &[Candidate],
+) -> ArtResult<Vec<((String, String), Vec<f32>)>> {
+    let want: HashMap<(&str, &str), &str> = candidates
+        .iter()
+        .map(|c| ((c.item_kind.as_str(), c.id.as_str()), c.content_hash.as_str()))
+        .collect();
+    let mut stmt = conn
+        .prepare(
+            "SELECT item_kind, item_id, content_hash, embedding_blob
+             FROM vectors WHERE provider_fingerprint = ?1",
+        )
+        .map_err(map_db)?;
+    let rows = stmt
+        .query_map(params![fp], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Vec<u8>>(3)?,
+            ))
+        })
+        .map_err(map_db)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (kind, id, hash, blob) = row.map_err(map_db)?;
+        if let Some(&expected_hash) = want.get(&(kind.as_str(), id.as_str()))
+            && expected_hash == hash
+            && let Some(vec) = decode_f32_le(&blob)
+        {
+            out.push(((kind, id), vec));
+        }
+    }
+    Ok(out)
 }
 
 fn resolve_allowed_projects(
@@ -189,6 +435,8 @@ struct Candidate {
     title: String,
     body: String,
     entities: Vec<String>,
+    anchors: Vec<SourceAnchor>,
+    content_hash: String,
     status: String,
     writer_client: String,
     updated_at: String,
@@ -211,7 +459,7 @@ fn load_candidates(
     if allowed_kinds.contains("memory") {
         let mut stmt = conn
             .prepare(
-                "SELECT id, project, title, summary, entities_json, status, writer_client, ingested_at, revision, valid_until
+                "SELECT id, project, title, summary, entities_json, anchors_json, content_hash, status, writer_client, ingested_at, revision, valid_until
                  FROM memories
                  WHERE status IN ('active', 'candidate')",
             )
@@ -228,13 +476,15 @@ fn load_candidates(
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, String>(7)?,
-                    row.get::<_, u32>(8)?,
-                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, u32>(10)?,
+                    row.get::<_, Option<String>>(11)?,
                 ))
             })
             .map_err(map_db)?;
         for r in rows {
-            let (id, proj, title, summary, ent_json, status, client, ingested, rev, valid_until) =
+            let (id, proj, title, summary, ent_json, anc_json, chash, status, client, ingested, rev, valid_until) =
                 r.map_err(map_db)?;
             if status == "candidate" && !include_candidates {
                 continue;
@@ -246,6 +496,7 @@ fn load_candidates(
                 continue;
             }
             let entities: Vec<String> = serde_json::from_str(&ent_json).unwrap_or_default();
+            let anchors: Vec<SourceAnchor> = serde_json::from_str(&anc_json).unwrap_or_default();
             out.push(Candidate {
                 item_kind: "memory".into(),
                 id,
@@ -254,6 +505,8 @@ fn load_candidates(
                 title,
                 body: summary,
                 entities,
+                anchors,
+                content_hash: chash,
                 status,
                 writer_client: client,
                 updated_at: ingested,
@@ -268,7 +521,7 @@ fn load_candidates(
     if allowed_kinds.contains("bullet") {
         let mut stmt = conn
             .prepare(
-                "SELECT id, project, category, content, helpful_count, harmful_count, writer_client, updated_at, revision
+                "SELECT id, project, category, content, helpful_count, harmful_count, anchors_json, content_hash, writer_client, updated_at, revision
                  FROM playbook_bullets
                  WHERE status = 'active'",
             )
@@ -284,16 +537,19 @@ fn load_candidates(
                     row.get::<_, i64>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, String>(7)?,
-                    row.get::<_, u32>(8)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, u32>(10)?,
                 ))
             })
             .map_err(map_db)?;
         for r in rows {
-            let (id, proj, cat, content, helpful, harmful, client, updated, rev) =
+            let (id, proj, cat, content, helpful, harmful, anc_json, chash, client, updated, rev) =
                 r.map_err(map_db)?;
             if !project_ok(&proj) {
                 continue;
             }
+            let anchors: Vec<SourceAnchor> = serde_json::from_str(&anc_json).unwrap_or_default();
             out.push(Candidate {
                 item_kind: "bullet".into(),
                 id,
@@ -302,6 +558,8 @@ fn load_candidates(
                 title: format!("[{cat}] playbook"),
                 body: content,
                 entities: Vec::new(),
+                anchors,
+                content_hash: chash,
                 status: "active".into(),
                 writer_client: client,
                 updated_at: updated,
@@ -316,7 +574,7 @@ fn load_candidates(
     if allowed_kinds.contains("doc") {
         let mut stmt = conn
             .prepare(
-                "SELECT doc_key, project, title, applicability, markdown, writer_client, updated_at, revision
+                "SELECT doc_key, project, title, applicability, markdown, sha256, writer_client, updated_at, revision
                  FROM documents
                  WHERE status = 'active'",
             )
@@ -331,12 +589,13 @@ fn load_candidates(
                     row.get::<_, String>(4)?,
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
-                    row.get::<_, u32>(7)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, u32>(8)?,
                 ))
             })
             .map_err(map_db)?;
         for r in rows {
-            let (key, proj, title, app, md, client, updated, rev) = r.map_err(map_db)?;
+            let (key, proj, title, app, md, sha, client, updated, rev) = r.map_err(map_db)?;
             if !project_ok(&proj) {
                 continue;
             }
@@ -349,6 +608,8 @@ fn load_candidates(
                 title,
                 body: snippet,
                 entities: Vec::new(),
+                anchors: Vec::new(),
+                content_hash: sha,
                 status: "active".into(),
                 writer_client: client,
                 updated_at: updated,
@@ -430,7 +691,7 @@ fn score_lexical(
                 .count();
             if bg_hits > 0 {
                 #[allow(clippy::cast_precision_loss)]
-                let ratio = bg_hits as f64 / bigrams.len() as f64;
+                let ratio = bg_hits as f64 / bigrams.len().max(1) as f64;
                 score += ratio * 1.5;
                 c.reasons.push("cjk_bigram".into());
             }
@@ -438,8 +699,8 @@ fn score_lexical(
 
         if let Some(&rank) = bm25_ranks.get(&(c.item_kind.clone(), c.id.clone())) {
             #[allow(clippy::cast_precision_loss)]
-            let rrf = 1.0 / (60.0 + rank as f64);
-            score += rrf * 100.0;
+            let rrf = 100.0 / (60.0 + rank as f64);
+            score += rrf;
             c.reasons.push("bm25_rank".into());
         }
 
@@ -467,7 +728,6 @@ fn score_lexical(
         matched_ids.insert(format!("{}:{}", c.item_kind, c.id), score);
     }
 
-    // 1-hop relation expansion boost for linked active items.
     let hop_boosts = load_one_hop_boosts(conn, &matched_ids)?;
     for c in candidates.iter_mut() {
         let key = format!("{}:{}", c.item_kind, c.id);
@@ -509,6 +769,8 @@ fn to_recall_item(c: &Candidate) -> RecallItem {
         updated_at: c.updated_at.clone(),
         match_reasons: c.reasons.clone(),
         caution,
+        drift_warning: None,
+        drift_checks: Vec::new(),
     }
 }
 
@@ -649,6 +911,5 @@ fn recency_multiplier(updated_at: &str, now: DateTime<Utc>) -> f64 {
         return 1.0;
     };
     let age_days = (now - dt.with_timezone(&Utc)).num_days().max(0) as f64;
-    // Bounded decay between 0.75 and 1.0 (half-life ~180 days).
     0.75 + 0.25 * (-age_days / 180.0).exp()
 }

@@ -19,7 +19,9 @@ use ulid::Ulid;
 
 use crate::{
     db::{check_burst_write_limit, init_database, map_db, with_write_tx},
+    embedding::{EmbeddingProvider, OpenAiCompatibleEmbeddingProvider},
     recall::{self, RecallRequest, RecallResponse},
+    vectors::{self, VectorReindexResult},
     wiki::sync_wiki,
 };
 
@@ -33,6 +35,7 @@ pub struct SpaceStore {
     wiki_lock: PathBuf,
     conn: Arc<Mutex<Connection>>,
     aliases: BTreeMap<String, String>,
+    embedding_provider: Option<Arc<dyn EmbeddingProvider>>,
 }
 
 #[derive(Debug, Clone)]
@@ -187,13 +190,18 @@ impl SpaceStore {
         let wiki_dir = paths.space_wiki_dir(&space_id);
         let wiki_lock = paths.space_wiki_lock(&space_id);
         let conn = init_database(&db_path, space_id.as_str())?;
+        let aliases = load_project_aliases(&paths.config_file());
+        let embedding_provider = OpenAiCompatibleEmbeddingProvider::load(&paths.embedding_config())
+            .ok()
+            .map(|p| Arc::new(p) as Arc<dyn EmbeddingProvider>);
         Ok(Self {
             space_id,
             db_path,
             wiki_dir,
             wiki_lock,
             conn: Arc::new(Mutex::new(conn)),
-            aliases: BTreeMap::new(),
+            aliases,
+            embedding_provider,
         })
     }
 
@@ -201,6 +209,25 @@ impl SpaceStore {
     pub fn with_aliases(mut self, aliases: BTreeMap<String, String>) -> Self {
         self.aliases = aliases;
         self
+    }
+
+    #[must_use]
+    pub fn with_embedding_provider(mut self, provider: Arc<dyn EmbeddingProvider>) -> Self {
+        self.embedding_provider = Some(provider);
+        self
+    }
+
+    pub fn has_embedding_provider(&self) -> bool {
+        self.embedding_provider.is_some()
+    }
+
+    pub fn reindex_vectors(&self, project: Option<&str>) -> ArtResult<VectorReindexResult> {
+        let Some(provider) = self.embedding_provider.as_deref() else {
+            return Err(ArtError::InvalidInput(
+                "embedding_endpoint_not_configured".into(),
+            ));
+        };
+        vectors::reindex_vectors(&self.conn, provider, project)
     }
 
     pub fn space_id(&self) -> &SpaceId {
@@ -217,7 +244,7 @@ impl SpaceStore {
 
     pub fn recall(&self, req: &RecallRequest<'_>) -> ArtResult<RecallResponse> {
         let guard = self.lock_conn()?;
-        recall::recall(&guard, req)
+        recall::recall(&guard, req, self.embedding_provider.as_deref())
     }
 
     pub fn aliases(&self) -> &BTreeMap<String, String> {
@@ -261,8 +288,10 @@ impl SpaceStore {
         let now = Utc::now();
         let observed = req.observed_at.unwrap_or(now);
 
-        let mut guard = self.lock_conn()?;
-        with_write_tx(&mut guard, |tx| {
+        let embed_text = format!("{}\n{}\n{}", req.title, req.summary, payload_json);
+        let result = {
+            let mut guard = self.lock_conn()?;
+            with_write_tx(&mut guard, |tx| {
             if let Some(replayed) = lookup_receipt(
                 tx,
                 self.space_id.as_str(),
@@ -458,6 +487,22 @@ impl SpaceStore {
                 content_hash: content_hash.clone(),
             })
         })
+        }?;
+
+        // Best-effort post-commit incremental embedding strictly OUTSIDE write tx.
+        if !result.replayed
+            && let Some(provider) = self.embedding_provider.as_deref()
+        {
+            let _ = vectors::sync_single_item(
+                &self.conn,
+                provider,
+                "memory",
+                &result.memory_id,
+                &result.content_hash,
+                &embed_text,
+            );
+        }
+        Ok(result)
     }
 
     #[allow(clippy::needless_pass_by_value)]
@@ -641,8 +686,23 @@ impl SpaceStore {
         };
 
         if should_sync {
-            let guard = self.lock_conn()?;
-            sync_wiki(&guard, &self.wiki_dir, &self.wiki_lock)?;
+            {
+                let guard = self.lock_conn()?;
+                sync_wiki(&guard, &self.wiki_dir, &self.wiki_lock)?;
+            }
+            if let Some(provider) = self.embedding_provider.as_deref()
+                && let Some(content) = req.content.as_deref()
+            {
+                let cat = req.category.map_or("rule", PlaybookCategory::as_str);
+                let _ = vectors::sync_single_item(
+                    &self.conn,
+                    provider,
+                    "bullet",
+                    &result.bullet_id,
+                    &sha256_hex(content),
+                    &format!("[{cat}] {content}"),
+                );
+            }
         }
         Ok(result)
     }
@@ -798,8 +858,21 @@ impl SpaceStore {
         };
 
         if should_sync {
-            let guard = self.lock_conn()?;
-            sync_wiki(&guard, &self.wiki_dir, &self.wiki_lock)?;
+            {
+                let guard = self.lock_conn()?;
+                sync_wiki(&guard, &self.wiki_dir, &self.wiki_lock)?;
+            }
+            if let Some(provider) = self.embedding_provider.as_deref() {
+                let text = format!("{}\n{}\n{}", req.title, req.applicability, req.markdown);
+                let _ = vectors::sync_single_item(
+                    &self.conn,
+                    provider,
+                    "doc",
+                    &result.doc_key,
+                    &result.sha256,
+                    &text,
+                );
+            }
         }
         Ok(result)
     }
@@ -1215,10 +1288,14 @@ impl SpaceStore {
             memory_count,
             bullet_count,
             doc_count,
-            vector_status: "unavailable".into(),
+            vector_status: vectors::vector_status(&guard, self.embedding_provider.as_deref()),
             auto_memory_enabled: auto_enabled == "true",
             governance_mode: gov_mode,
         })
+    }
+
+    pub fn raw_conn(&self) -> Arc<Mutex<Connection>> {
+        Arc::clone(&self.conn)
     }
 
     fn lock_conn(&self) -> ArtResult<std::sync::MutexGuard<'_, Connection>> {
@@ -1331,6 +1408,21 @@ fn parse_memory_ref(mref: &str) -> ArtResult<(String, u32)> {
         .parse()
         .map_err(|_| ArtError::Internal("malformed revision in receipt".into()))?;
     Ok((id.to_owned(), r))
+}
+
+fn load_project_aliases(config_path: &std::path::Path) -> BTreeMap<String, String> {
+    let Ok(bytes) = std::fs::read(config_path) else {
+        return BTreeMap::new();
+    };
+    let Ok(val) = serde_json::from_slice::<Value>(&bytes) else {
+        return BTreeMap::new();
+    };
+    let Some(obj) = val.get("project_aliases").and_then(Value::as_object) else {
+        return BTreeMap::new();
+    };
+    obj.iter()
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+        .collect()
 }
 
 fn parse_subject_ref_for_feedback(sref: &str) -> ArtResult<(String, String)> {

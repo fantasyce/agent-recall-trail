@@ -2,7 +2,7 @@
   "mcpServers": {
     "agent-recall-trail": {
       "command": "/bin/sh",
-      "args": ["scripts/launch-mcp.sh", "mcp", "serve", "--agent", "codex-primary"],
+      "args": ["scripts/launch-mcp.sh", "mcp", "serve", "--space", "personal", "--client", "codex"],
       "cwd": "."
     }
   }
